@@ -1,6 +1,30 @@
 [
   {
     "date": "12/03/2026",
+    "ticker": "CEG",
+    "label": "Trim",
+    "shares": 2.0,
+    "price": 263.4,
+    "amount": 526.79
+  },
+  {
+    "date": "12/03/2026",
+    "ticker": "KSPI",
+    "label": "Trim",
+    "shares": 5.0,
+    "price": 90.875,
+    "amount": 454.37
+  },
+  {
+    "date": "12/03/2026",
+    "ticker": "JAKK",
+    "label": "Trim",
+    "shares": 17.0,
+    "price": 30.915,
+    "amount": 525.55
+  },
+  {
+    "date": "12/03/2026",
     "ticker": "AMD",
     "label": "Sell",
     "shares": 2.0,

@@ -1,8 +1,32 @@
 {
   "as_of": "2026-12-03",
-  "ending_cash": 1546.64,
+  "ending_cash": 3053.35,
   "source": "Schwab transactions export, account ...460",
   "events": [
+    {
+      "date": "12/03/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "CEG",
+      "description": "CONSTELLATION ENERGY COR",
+      "amount": 526.79
+    },
+    {
+      "date": "12/03/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "KSPI",
+      "description": "KASPI KZ JSC FSPONSORED ADR 1 ADR REPS 1 ORD SHS",
+      "amount": 454.37
+    },
+    {
+      "date": "12/03/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "JAKK",
+      "description": "JAKKS PAC INC",
+      "amount": 525.55
+    },
     {
       "date": "12/03/2026",
       "type": "Trade",
