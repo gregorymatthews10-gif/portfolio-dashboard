@@ -392,6 +392,258 @@ def fetch_options(tickers):
     except Exception: pass
     return out
 
+# ---------------- technicals engine (shared by Technicals, Playbook, Theses) ----------------
+from plotly.subplots import make_subplots
+ox=fetch_ohlcv(tickers)
+mk=fetch_market()
+def _ser(field,t):
+    try: return ox[field][t].dropna()
+    except Exception: return pd.Series(dtype=float)
+def _close(t):
+    s=_ser("Close",t)
+    if len(s)<30 and t in hist.columns: s=hist[t].dropna()
+    return s
+def rsi_w(s,n=14):
+    """RSI (Relative Strength Index), Wilder smoothing."""
+    d_=s.diff(); up=d_.clip(lower=0).ewm(alpha=1/n,adjust=False).mean(); dn=(-d_.clip(upper=0)).ewm(alpha=1/n,adjust=False).mean()
+    return 100-100/(1+up/dn.replace(0,np.nan))
+iwm=hist["IWM"].dropna() if "IWM" in hist.columns else pd.Series(dtype=float)
+
+def tech(t):
+    s=_close(t); o=dict(t=t,ok=len(s)>=60)
+    if not o["ok"]: return o
+    px_=float(s.iloc[-1])
+    ma={n:(float(s.rolling(n).mean().iloc[-1]) if len(s)>=n else None) for n in (5,10,20,21,50,150,200)}
+    o["px"]=px_
+    for n in (20,50,200): o[f"d{n}"]=(px_/ma[n]-1) if ma[n] else None
+    # Stage analysis (Weinstein): 30-week (~150-day) average and its slope
+    if len(s)>=170:
+        m150=s.rolling(150).mean(); slope=float(m150.iloc[-1]/m150.iloc[-21]-1)
+        above=px_>float(m150.iloc[-1])
+        if above and slope>0.005: o["stage"]=2                      # advancing
+        elif (not above) and slope<-0.005: o["stage"]=4             # declining
+        elif above: o["stage"]=3 if px_>=float(s.tail(120).max())*0.9 else 1   # flat MA near highs = topping, else basing
+        else: o["stage"]=3 if slope>0.005 else 1                    # losing a rising MA = topping, flat MA below = basing
+    else: o["stage"]=None
+    # Dip-buyer's checklist (Ryan): reclaim 5, 10, 21-day, then 5 > 10 > 21
+    if ma[21]:
+        chk=[px_>ma[5],px_>ma[10],px_>ma[21],(ma[5]>ma[10]>ma[21])]
+        o["chk"]=sum(chk)
+    else: o["chk"]=None
+    # Golden / death cross (50 vs 200-day)
+    if len(s)>=210:
+        m50=s.rolling(50).mean(); m200=s.rolling(200).mean(); diff=(m50-m200).dropna()
+        sgn=np.sign(diff); flips=sgn.ne(sgn.shift()).iloc[1:]
+        last=flips[flips].index[-1] if flips.any() else None
+        o["cross"]="GOLDEN" if diff.iloc[-1]>0 else "DEATH"
+        o["cross_days"]=int((diff.index[-1]-last).days) if last is not None else None
+        # Stretch: distance from 200-day as a z-score of its own 1y history
+        dist=(s/m200-1).dropna()
+        o["stretch_z"]=float((dist.iloc[-1]-dist.mean())/dist.std()) if len(dist)>20 and dist.std() else None
+    else: o["cross"]=None; o["cross_days"]=None; o["stretch_z"]=None
+    r=rsi_w(s); o["rsi"]=float(r.iloc[-1]) if not np.isnan(r.iloc[-1]) else None
+    # Oversold vs sold out (Bob): oversold = price; sold out = price + time (low retested at least twice)
+    lo30=float(s.tail(30).min()); near=s.tail(30)[s.tail(30)<=lo30*1.03]
+    tests=0; lastd=None
+    for dt_ in near.index:
+        if lastd is None or (dt_-lastd).days>=5: tests+=1
+        lastd=dt_
+    o["oversold"]=o["rsi"] is not None and o["rsi"]<30
+    o["soldout"]=o["oversold"] and tests>=2 or (o["rsi"] is not None and o["rsi"]<40 and tests>=3)
+    o["roc63"]=float(s.iloc[-1]/s.iloc[-64]-1) if len(s)>64 else None
+    o["roc126"]=float(s.iloc[-1]/s.iloc[-127]-1) if len(s)>127 else None
+    macd=s.ewm(span=12,adjust=False).mean()-s.ewm(span=26,adjust=False).mean(); sig=macd.ewm(span=9,adjust=False).mean()
+    h=macd-sig; o["macd_h"]=float(h.iloc[-1]); o["macd_turn"]=(h.iloc[-1]>0)!=(h.iloc[-4]>0) if len(h)>4 else False
+    mid=s.rolling(20).mean(); sd=s.rolling(20).std()
+    o["pctb"]=float((px_-(mid-2*sd).iloc[-1])/((4*sd).iloc[-1])) if sd.iloc[-1] else None
+    bw=(4*sd/mid).dropna(); o["squeeze"]=bool(len(bw)>120 and bw.iloc[-1]<=bw.tail(126).quantile(0.1))
+    # Relative strength vs IWM (iShares Russell 2000 ETF) - ratio chart, 3-month change
+    if len(iwm):
+        ratio=(s/iwm.reindex(s.index).ffill()).dropna()
+        o["rs63"]=float(ratio.iloc[-1]/ratio.iloc[-64]-1) if len(ratio)>64 else None
+        o["rs_up"]=bool(len(ratio)>50 and ratio.iloc[-1]>ratio.rolling(50).mean().iloc[-1])
+    else: o["rs63"]=None; o["rs_up"]=None
+    hi52=float(s.tail(252).max()); o["off_hi"]=px_/hi52-1
+    o["sup"]=float(s.tail(20).min()); o["res"]=float(s.tail(20).max())
+    o["at20lo"]=px_<=float(s.tail(20).min())*1.001
+    o["day"]=float(s.iloc[-1]/s.iloc[-2]-1)
+    # Volume: up/down volume (20d), capitulation, OBV (On-Balance Volume) slope
+    v=_ser("Volume",t).reindex(s.index)
+    o["udv"]=o["capit"]=o["obv_up"]=None
+    if v.notna().sum()>=60:
+        ch=s.diff(); upv=v.where(ch>0,0).tail(20).sum(); dnv=v.where(ch<0,0).tail(20).sum()
+        o["udv"]=float(upv/dnv) if dnv else None
+        v50=v.rolling(50).mean(); rets=s.pct_change()
+        cap=((v>=2*v50)&(rets<=-0.03)).tail(10)
+        o["capit"]=bool(cap.any())
+        obv=(np.sign(ch).fillna(0)*v.fillna(0)).cumsum()
+        o["obv_up"]=bool(obv.iloc[-1]>obv.iloc[-21])
+    # Candles on the last session (needs open/high/low)
+    op=_ser("Open",t); hi=_ser("High",t); lo=_ser("Low",t)
+    o["candle"]=None
+    if len(op) and len(hi) and len(lo) and op.index[-1]==s.index[-1]:
+        O,H,Lw,C=float(op.iloc[-1]),float(hi.iloc[-1]),float(lo.iloc[-1]),px_
+        rng_=H-Lw; body=abs(C-O)
+        if rng_>0:
+            lw=min(O,C)-Lw; uw=H-max(O,C); down5=len(s)>6 and C<float(s.iloc[-6])
+            if body<=0.1*rng_: o["candle"]="DOJI"
+            elif lw>=2*body and uw<=body and down5: o["candle"]="HAMMER"
+            elif uw>=2*body and lw<=body and not down5: o["candle"]="SHOOTING STAR"
+    # Setups straight from the study guide
+    setups=[]
+    if len(s)>=70:
+        prior_lo=float(s.iloc[-70:-10].min())
+        broke=s.tail(10)<prior_lo
+        if broke.any() and px_>prior_lo: setups.append(("FALSE BREAKDOWN",GREEN,f"Broke {money(prior_lo,2)} support and reclaimed it; stop below {money(float(s.tail(10).min()),2)}."))
+    if ma[200] and len(s)>=6:
+        m200s=s.rolling(200).mean()
+        big=((s.pct_change()>=0.04)&(s<m200s)).tail(5)
+        if big.any(): setups.append(("BIG UP DAY BELOW 200",GOLD,"4%+ rally under the 200-day; these have weak follow-through. Don't chase the first rally."))
+    if o["soldout"]: setups.append(("SOLD OUT",GREEN,"Oversold on price and time (low tested 2+ times). Bob: sold-out lows are the buyable ones."))
+    elif o["oversold"]: setups.append(("OVERSOLD",BLUE,"RSI under 30. Bounce trade only; size small until the low is retested."))
+    if o["rsi"] is not None and o["rsi"]>70: setups.append(("OVERBOUGHT",GOLD,"RSI over 70. Strong uptrends ignore it; weak ones fail here."))
+    if o["stretch_z"] is not None and abs(o["stretch_z"])>=2:
+        setups.append(("STRETCHED",RED if o["stretch_z"]>0 else BLUE,f"{o['stretch_z']:+.1f} sigma from its usual distance to the 200-day."))
+    if o["capit"]: setups.append(("CAPITULATION VOL",PURPLE,"Down 3%+ on 2x normal volume in the last 2 weeks. Volume shows the fight was big, not who won."))
+    if o["squeeze"]: setups.append(("BB SQUEEZE",BLUE,"Bollinger Band width in its bottom 10% of 6 months; a range break is coming."))
+    if o["cross_days"] is not None and o["cross_days"]<=15: setups.append((f"NEW {o['cross']} CROSS",GREEN if o["cross"]=="GOLDEN" else RED,"50-day crossed the 200-day in the last 3 weeks. Crosses confirm, they lag."))
+    if o["candle"]=="HAMMER": setups.append(("HAMMER",GREEN,"Long lower wick after a decline: sellers rejected. Needs confirmation."))
+    if o["candle"]=="DOJI" and o["d20"] and o["d20"]>0: setups.append(("DOJI AFTER BOUNCE",GOLD,"Indecision after a rally; the bounce may be tiring."))
+    o["setups"]=setups
+    # ---- Composite rating: every technical on the sheet scored, summed, scaled to -100..+100 ----
+    P=[]   # (group, signal, reading, points, max points)
+    def add(g,nm,rd,pts,mx): P.append((g,nm,rd,pts,mx))
+    stg=o["stage"]; add("Trend","Weinstein stage",f"Stage {stg}" if stg else DASH,{2:2,1:0,3:-1,4:-2}.get(stg,0),2)
+    for n_ in (20,50,200):
+        v=o.get(f"d{n_}")
+        if v is not None: add("Trend",f"Price vs {n_}-day",pctf(v),1 if v>0 else -1,1)
+    if o["cross"]: add("Trend","50/200 cross",o["cross"].title(),1 if o["cross"]=="GOLDEN" else -1,1)
+    if o["chk"] is not None: add("Trend","Dip-buyer checklist",f"{o['chk']}/4",(o["chk"]-2)/2,1)
+    r_=o["rsi"]
+    if r_ is not None: add("Momentum","RSI 14",f"{r_:.0f}",1 if r_<30 else -1 if r_>70 else 0.5 if r_>=50 else -0.5,1)
+    add("Momentum","Oversold vs sold out","sold out" if o["soldout"] else "oversold" if o["oversold"] else "neither",1 if o["soldout"] else 0,1)
+    for k_,nm in (("roc63","ROC 3-month"),("roc126","ROC 6-month")):
+        if o[k_] is not None: add("Momentum",nm,pctf(o[k_]),1 if o[k_]>0 else -1,1)
+    add("Momentum","MACD histogram",("above zero" if o["macd_h"]>0 else "below zero")+(" (new)" if o["macd_turn"] else ""),1 if o["macd_h"]>0 else -1,1)
+    if o["rs63"] is not None: add("Relative strength","RS vs IWM, 3-month",pctf(o["rs63"]),1 if o["rs63"]>0 else -1,1)
+    if o["rs_up"] is not None: add("Relative strength","RS line vs its 50-day","above" if o["rs_up"] else "below",1 if o["rs_up"] else -1,1)
+    if o["pctb"] is not None: add("Bands & stretch","Bollinger %B",f"{o['pctb']:.2f}",1 if o["pctb"]<0.05 else -1 if o["pctb"]>0.95 else 0,1)
+    if o["stretch_z"] is not None: add("Bands & stretch","Stretch from 200-day",f"{o['stretch_z']:+.1f} sigma",1 if o["stretch_z"]<=-2 else -1 if o["stretch_z"]>=2 else 0,1)
+    if o["udv"] is not None: add("Volume","Up/down volume, 20-day",f"{o['udv']:.2f}",1 if o["udv"]>1.2 else -1 if o["udv"]<0.8 else 0,1)
+    if o["obv_up"] is not None: add("Volume","OBV trend, 1-month","rising" if o["obv_up"] else "falling",1 if o["obv_up"] else -1,1)
+    if o["capit"] is not None: add("Volume","Capitulation volume","yes" if o["capit"] else "no",0.5 if o["capit"] else 0,0.5)
+    cd=o["candle"]; add("Candles & setups","Last candle",cd.title() if cd else "none",
+        1 if cd=="HAMMER" else -1 if cd=="SHOOTING STAR" else -0.5 if (cd=="DOJI" and (o["d20"] or 0)>0) else 0,1)
+    names=[x[0] for x in setups]
+    add("Candles & setups","False breakdown","yes" if "FALSE BREAKDOWN" in names else "no",1 if "FALSE BREAKDOWN" in names else 0,1)
+    add("Candles & setups","Big up day below 200-day","yes" if "BIG UP DAY BELOW 200" in names else "no",-1 if "BIG UP DAY BELOW 200" in names else 0,1)
+    mx=sum(p[4] for p in P) or 1; tot=sum(p[3] for p in P)
+    o["pts"]=P; o["raw"]=tot; o["max"]=mx
+    o["score"]=100*tot/mx
+    o["rating"]="BUY" if o["score"]>=25 else "SELL" if o["score"]<=-25 else "HOLD"
+    o["grp"]={}
+    for g,_,_,p_,m_ in P:
+        a_,b_=o["grp"].get(g,(0,0)); o["grp"][g]=(a_+p_,b_+m_)
+    return o
+
+T=[tech(t) for t in tickers]; TT=[x for x in T if x.get("ok")]
+
+# ---------------- book rules, themes, catalysts ----------------
+@st.cache_data(ttl=120)
+def load_book():
+    try: return json.load(open("book.json"))
+    except Exception: return {}
+BOOK=load_book(); RULES=BOOK.get("rules",{}); THEMES=BOOK.get("themes",{}); STOPS=BOOK.get("stops",{}) or {}
+def theme_of(t):
+    for k,v in THEMES.items():
+        if t in v: return k
+    return "Other"
+df["Theme"]=df["Ticker"].map(theme_of)
+df["W_nav"]=df["MV"]/nav if nav else 0
+TECH={x["t"]:x for x in T}
+
+@st.cache_data(ttl=43200)
+def fetch_earnings(tickers, key):
+    """Next earnings date per ticker: Finnhub calendar first, Yahoo calendar as fallback."""
+    out={}; today=datetime.date.today(); to=today+datetime.timedelta(days=120)
+    try:
+        import requests
+        for t in tickers:
+            try:
+                r=requests.get("https://finnhub.io/api/v1/calendar/earnings",
+                               params={"from":today.isoformat(),"to":to.isoformat(),"symbol":t,"token":key},timeout=10)
+                rows=(r.json() or {}).get("earningsCalendar") or []
+                ds=sorted(x.get("date") for x in rows if x.get("date"))
+                if ds: out[t]=ds[0]
+            except Exception: pass
+    except Exception: pass
+    missing=[t for t in tickers if t not in out]
+    if missing:
+        try:
+            import yfinance as yf
+            for t in missing:
+                try:
+                    cal=yf.Ticker(t, session=_yf_session()).calendar
+                    ed=(cal or {}).get("Earnings Date") if isinstance(cal,dict) else None
+                    if ed:
+                        d0=ed[0] if isinstance(ed,(list,tuple)) else ed
+                        d0=d0 if isinstance(d0,datetime.date) else pd.Timestamp(d0).date()
+                        if d0>=today: out[t]=d0.isoformat()
+                except Exception: pass
+        except Exception: pass
+    return out
+EARN=fetch_earnings(tickers, FINN_KEY) if FINN_KEY else {}
+
+def pos_beta(t):
+    """1-year realized beta vs SPY; falls back to the beta in holdings.json."""
+    if t in hist.columns and "SPY" in hist.columns:
+        r=hist[[t,"SPY"]].pct_change().dropna()
+        if len(r)>60 and r["SPY"].var(): return float(np.cov(r[t],r["SPY"])[0,1]/r["SPY"].var())
+    b=df.loc[df["Ticker"]==t,"beta_ref"]
+    return float(b.iloc[0]) if len(b) and b.iloc[0]==b.iloc[0] else 1.0
+df["Beta"]=[pos_beta(t) for t in df["Ticker"]]
+gross_exp=df["MV"].abs().sum()/nav if nav else 0
+net_exp=df["MV"].sum()/nav if nav else 0
+beta_net=(df["MV"]*df["Beta"]).sum()/nav if nav else 0
+top5=df["MV"].nlargest(5).sum()/nav if nav else 0
+theme_w=df.groupby("Theme")["MV"].sum()/nav if nav else pd.Series(dtype=float)
+
+@st.cache_data(ttl=1800)
+def fetch_put_spread(under, l_otm, s_otm, target_dte=45):
+    """Put spread quote on an ETF: live chain mid if available, else Black-Scholes from realized vol."""
+    try:
+        import yfinance as yf
+        tk=yf.Ticker(under, session=_yf_session())
+        h=tk.history(period="1y")["Close"].dropna()
+        if not len(h): return None
+        h.index=h.index.tz_localize(None) if getattr(h.index,"tz",None) is not None else h.index
+        S=float(h.iloc[-1]); today=datetime.date.today()
+        sig=float(h.pct_change().tail(20).std()*np.sqrt(252))*1.2
+        out=dict(spot=S,hist=h,live=False)
+        try:
+            exps=tk.options or []
+            cand=[(abs((datetime.date.fromisoformat(e)-today).days-target_dte),e) for e in exps if 20<=(datetime.date.fromisoformat(e)-today).days<=80]
+            if cand:
+                exp=sorted(cand)[0][1]; puts=tk.option_chain(exp).puts
+                def mid(K):
+                    row=puts.iloc[(puts["strike"]-K).abs().argsort()[:1]].iloc[0]
+                    b,a=float(row.get("bid") or 0),float(row.get("ask") or 0)
+                    return float(row["strike"]),((b+a)/2 if (b and a) else float(row.get("lastPrice") or 0))
+                K1,p1=mid(S*(1-l_otm)); K2,p2=mid(S*(1-s_otm))
+                if K1>K2 and p1>p2>0:
+                    out.update(K1=K1,K2=K2,debit=p1-p2,exp=exp,dte=(datetime.date.fromisoformat(exp)-today).days,live=True)
+                    return out
+        except Exception: pass
+        T_=target_dte/365
+        def bsp(K):
+            d1=(math.log(S/K)+0.5*sig*sig*T_)/(sig*math.sqrt(T_)); d2=d1-sig*math.sqrt(T_)
+            return K*_ncdf(-d2)-S*_ncdf(-d1)
+        K1=round(S*(1-l_otm)); K2=round(S*(1-s_otm))
+        if K1<=K2: K2=K1-1
+        out.update(K1=float(K1),K2=float(K2),debit=bsp(K1)-bsp(K2),exp=(today+datetime.timedelta(days=target_dte)).isoformat(),dte=target_dte)
+        return out
+    except Exception: return None
+
 # ---------------- header ribbon ----------------
 st.markdown(f"<div class='mono' style='color:{MUT}'>"
             f"<span style='color:{GREEN if live_ok else GOLD}'>&#9679; {'LIVE' if live_ok else 'SNAPSHOT'}</span>"
@@ -400,12 +652,12 @@ k=st.columns(6)
 k[0].metric("Portfolio Value", money(nav))
 k[1].metric("Daily P&L", money(day_pnl), pctf(day_pnl/nav if nav else 0))
 k[2].metric("Total Return", pctf(total_ret))
-k[3].metric("Annual Income", money(total_inc))
+k[3].metric("Beta-Adj Net Exposure", pctf(beta_net,0,False), f"gross {gross_exp:.0%} · cash {cash/nav:.0%}" if nav else None, delta_color="off")
 k[4].metric("Sharpe", numf(sharpe) if sharpe is not None else DASH)
 k[5].metric("Max Drawdown", pctf(mdd) if mdd is not None else DASH)
 st.markdown("<hr>", unsafe_allow_html=True)
 
-tabs=st.tabs(["Overview","Risk","Liquidity","Technicals","Volatility","Options","News","Income","Valuation","Profitability","Theses","Activity"])
+tabs=st.tabs(["Overview","Playbook","Risk","Liquidity","Technicals","Volatility","Options","News","Income","Valuation","Profitability","Theses","Activity"])
 
 def term_table(headers, rows_html, extra_cls=""):
     h="".join(f"<th>{x}</th>" for x in headers)
@@ -542,6 +794,189 @@ with tabs[0]:
                 f"<span class='neg'>&#9660; BEARISH: {bear}</span> &nbsp;(RSI-based)</div>", unsafe_allow_html=True)
 
 with tabs[1]:
+    # ================= PLAYBOOK: the rules from "What the Selloff Taught Me About My Book" =================
+    def chip(txt,col): return f"<span class='pill' style='background:{col}22;color:{col}'>{txt}</span>"
+    STC={"PASS":GREEN,"WATCH":GOLD,"FLAG":RED,"BREACH":RED,"INFO":BLUE}
+    st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                f"<b>EXPOSURE FIRST</b> &nbsp;<span style='color:{MUT}'>gross, net and beta-adjusted, before P&amp;L</span></div>", unsafe_allow_html=True)
+    ai_w=float(theme_w.get("AI infrastructure",0))
+    k=st.columns(6)
+    k[0].metric("Gross exposure", pctf(gross_exp,0,False))
+    k[1].metric("Net exposure", pctf(net_exp,0,False), "long only, no hedge", delta_color="off")
+    k[2].metric("Beta-adjusted net", pctf(beta_net,0,False), "vs S&P 500, 1y realized", delta_color="off")
+    k[3].metric("Cash", pctf(cash/nav,1,False) if nav else DASH, money(cash), delta_color="off")
+    k[4].metric("Top 5 positions", pctf(top5,0,False))
+    k[5].metric("AI theme", pctf(ai_w,0,False), f"cap {RULES.get('theme_cap',0.3):.0%}", delta_color="off")
+    st.caption("Gross = (longs + shorts) / account value. Net = (longs - shorts) / account value. Beta-adjusted net = sum of each position x its 1-year beta to the S&P 500, "
+               "/ account value: the share of a market move the book actually takes. A beta-adjusted net above 100% means a 10% market drop costs more than 10%.")
+
+    # ---------- rule checks ----------
+    st.markdown("<hr>", unsafe_allow_html=True)
+    st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                f"<b>RULE CHECKS</b> &nbsp;<span style='color:{MUT}'>the five changes from the Nov 24 memo, checked live</span></div>", unsafe_allow_html=True)
+    today=datetime.date.today(); win=int(RULES.get("earnings_window_days",21))
+    sc_mcap=RULES.get("small_cap_max_mcap",2e9); sc_w=RULES.get("small_cap_max_weight_into_earnings",0.06)
+    checks=[]
+    # 1. size caps into earnings
+    for r_ in df.itertuples():
+        mc=gi(info.get(r_.Ticker),"marketCap")
+        if mc and mc<sc_mcap and r_.W_nav>sc_w:
+            ed=EARN.get(r_.Ticker); days=(datetime.date.fromisoformat(ed)-today).days if ed else None
+            if days is not None and 0<=days<=win:
+                checks.append(("Size caps",r_.Ticker,"FLAG",f"Small cap ({bn(mc)}) at {r_.W_nav:.1%} with earnings {ed} ({days}d). Rule: no small cap above {sc_w:.0%} into a print; trim {money(r_.MV-sc_w*nav)}."))
+            else:
+                checks.append(("Size caps",r_.Ticker,"WATCH",f"Small cap ({bn(mc)}) at {r_.W_nav:.1%}, above {sc_w:.0%}. Next print {ed or 'not found'}: trim to {sc_w:.0%} ({money(sc_w*nav)}) before it."))
+    big=df[df["W_nav"]>RULES.get("single_name_soft_cap",0.10)]
+    for r_ in big.itertuples(): checks.append(("Size caps",r_.Ticker,"WATCH",f"{r_.W_nav:.1%} of the book, above the {RULES.get('single_name_soft_cap',0.10):.0%} soft cap."))
+    # 2. count bets, not tickers
+    for th,w in theme_w.sort_values(ascending=False).items():
+        if th=="Other": continue
+        names=", ".join(df[df["Theme"]==th]["Ticker"])
+        if w>RULES.get("theme_cap",0.3): checks.append(("Count bets, not tickers",th,"FLAG",f"{w:.0%} of the book in one theme ({names}); cap {RULES.get('theme_cap',0.3):.0%}. Trim {money((w-RULES.get('theme_cap',0.3))*nav)} or hedge it."))
+        elif w>0.8*RULES.get("theme_cap",0.3): checks.append(("Count bets, not tickers",th,"WATCH",f"{w:.0%} of the book ({names}), near the {RULES.get('theme_cap',0.3):.0%} cap."))
+    # 3. trim rule: written levels
+    nost=[t for t in tickers if t not in STOPS]
+    for t,lv in STOPS.items():
+        x=TECH.get(t,{}); px_=x.get("px")
+        if px_ and lv and px_<lv: checks.append(("Trim rule",t,"BREACH",f"Price {money(px_,2)} is below your written level {money(lv,2)}. The rule says cut."))
+    if nost: checks.append(("Trim rule",f"{len(nost)} names","FLAG",f"No level written down for: {', '.join(nost)}. Suggested levels are in the table below; add yours to book.json > stops."))
+    # 4. hedge that fits my size
+    vx=float(mk["^VIX"].dropna().iloc[-1]) if (len(mk) and "^VIX" in mk.columns and mk["^VIX"].notna().any()) else None
+    if ai_w>RULES.get("theme_cap",0.3): checks.append(("A hedge that fits my size","AI infrastructure","WATCH",f"AI cluster is {ai_w:.0%} of the book and unhedged. Sizing for a put spread is on the Options tab."))
+    riskoff=(vx is not None and vx>=RULES.get("vix_grosses_down",30))
+    if riskoff and cash/nav<RULES.get("min_cash_when_risk_off",0.1): checks.append(("Keep grosses down","Book","FLAG",f"VIX {vx:.0f} (fear zone) with cash at {cash/nav:.0%}. Raise cash to {RULES.get('min_cash_when_risk_off',0.1):.0%}."))
+    else: checks.append(("Keep grosses down","Book","PASS",f"VIX {vx:.1f}, cash {cash/nav:.0%} of the book." if vx else f"Cash {cash/nav:.0%} of the book."))
+    # 5. event risk
+    for ev in BOOK.get("events",[]):
+        if not ev.get("binary"): continue
+        t=ev["ticker"]; mv_=float(df.loc[df["Ticker"]==t,"MV"].sum()); lf=ev.get("loss_if_fails",0.4)
+        days=(datetime.date.fromisoformat(ev["date"])-today).days
+        checks.append(("Event risk",t,"WATCH" if mv_*lf/nav>0.02 else "INFO",
+                       f"{ev['event']} ({ev['date']}, {days}d). If it fails at -{lf:.0%}: {money(mv_*lf)} = {mv_*lf/nav:.1%} of the book (stock only; options extra). Decide the size you can live with first."))
+    order={"BREACH":0,"FLAG":1,"WATCH":2,"INFO":3,"PASS":4}
+    checks.sort(key=lambda c:order.get(c[2],9))
+    k=st.columns(4)
+    k[0].metric("Breaches", sum(1 for c in checks if c[2]=="BREACH")); k[1].metric("Flags", sum(1 for c in checks if c[2]=="FLAG"))
+    k[2].metric("Watch", sum(1 for c in checks if c[2]=="WATCH")); k[3].metric("Pass", sum(1 for c in checks if c[2]=="PASS"))
+    rh=[f"<tr><td style='text-align:left;color:{MUT}'>{a}</td><td class='tk'>{b}</td><td style='text-align:left'>{chip(c,STC.get(c,MUT))}</td><td style='text-align:left'>{d_}</td></tr>" for a,b,c,d_ in checks]
+    st.markdown(term_table(["Rule","Name","Status","Detail"],rh,"act"), unsafe_allow_html=True)
+    st.caption("Thresholds live in book.json > rules (small cap = market cap under $2B; theme cap, earnings window, VIX trigger). Edit that file to change them.")
+
+    # ---------- themes ----------
+    c1,c2=st.columns([3,2])
+    with c1:
+        st.subheader("Bets, not tickers")
+        tw=theme_w.sort_values()
+        fig=go.Figure(go.Bar(y=tw.index,x=tw.values*100,orientation="h",marker_color=[RED if v>RULES.get("theme_cap",0.3) else BLUE for v in tw.values],
+                             text=[f"{v:.0%}" for v in tw.values],textposition="outside"))
+        fig.add_vline(x=RULES.get("theme_cap",0.3)*100,line=dict(color=RED,dash="dot"),annotation_text="theme cap",annotation_font_color=RED)
+        fig.update_layout(**PLOT,height=300,xaxis=dict(ticksuffix="%",gridcolor=GRID),yaxis=dict(gridcolor=GRID))
+        st.plotly_chart(fig, width='stretch')
+    with c2:
+        st.subheader("Theme correlation")
+        tr_=[]
+        for th in theme_w.index:
+            cols=[t for t in df[df["Theme"]==th]["Ticker"] if t in hist.columns]
+            if cols:
+                w=df.set_index("Ticker").loc[cols,"MV"]; w=w/w.sum()
+                tr_.append(((hist[cols].pct_change().dropna()*w.values).sum(axis=1)).rename(th))
+        if len(tr_)>=2:
+            cm=pd.concat(tr_,axis=1).tail(63).corr()
+            fig=px.imshow(cm,color_continuous_scale="RdBu_r",zmin=-1,zmax=1,aspect="auto",text_auto=".1f")
+            fig.update_layout(**PLOT,height=300,coloraxis_showscale=False); st.plotly_chart(fig, width='stretch')
+            st.caption("3-month correlation of theme baskets. Two themes near 1.0 are one bet.")
+
+    # ---------- levels: trim rule ----------
+    st.subheader("Levels written down in advance")
+    rh=[]
+    for r_ in df.sort_values("MV",ascending=False).itertuples():
+        x=TECH.get(r_.Ticker,{}); px_=x.get("px",r_.Price)
+        s_=_close(r_.Ticker)
+        lo60=float(s_.tail(60).min()) if len(s_)>=60 else None
+        m200=float(s_.rolling(200).mean().iloc[-1]) if len(s_)>=200 else None
+        sug=lo60*0.98 if lo60 else None
+        lv=STOPS.get(r_.Ticker)
+        dist=(px_/lv-1) if lv else None
+        stt=("BREACH" if (lv and px_<lv) else "SET" if lv else "MISSING")
+        sc_=RED if stt=="BREACH" else GREEN if stt=="SET" else GOLD
+        ed=EARN.get(r_.Ticker)
+        rh.append(f"<tr><td class='tk'>{r_.Ticker}</td><td style='text-align:left;color:{MUT}'>{r_.Theme}</td><td>{pctf(r_.W_nav,1,False)}</td>"
+                  f"<td>{money(px_,2)}</td><td>{money(lv,2) if lv else DASH}</td><td>{pctf(dist) if dist is not None else DASH}</td>"
+                  f"<td style='text-align:left'>{chip(stt,sc_)}</td><td>{money(sug,2) if sug else DASH}</td><td>{money(m200,2) if m200 else DASH}</td>"
+                  f"<td>{ed or DASH}</td></tr>")
+    st.markdown(term_table(["Ticker","Theme","% Book","Price","My Level","Cushion","Status","Suggested (60D low -2%)","200-Day","Next Earnings"],rh,"act"), unsafe_allow_html=True)
+    st.caption("'My Level' comes from book.json > stops, e.g. \"stops\": {\"GRPN\": 9.50}. A suggestion is only a starting point: the rule is that you write the level before the test, not after.")
+
+    # ---------- catalysts ----------
+    st.subheader("Catalyst calendar (next 60 days)")
+    cal=[]
+    for t,dd in EARN.items():
+        try: d0=datetime.date.fromisoformat(dd)
+        except Exception: continue
+        if 0<=(d0-today).days<=60: cal.append((d0,t,"Earnings",False))
+    for ev in BOOK.get("events",[]):
+        try: d0=datetime.date.fromisoformat(ev["date"])
+        except Exception: continue
+        if 0<=(d0-today).days<=60: cal.append((d0,ev["ticker"],ev["event"],ev.get("binary",False)))
+    cal.sort()
+    if cal:
+        rh=[]
+        for d0,t,e_,b_ in cal:
+            w_=float(df.loc[df["Ticker"]==t,"W_nav"].sum()) if t!="MACRO" else None
+            rh.append(f"<tr><td>{d0:%a %b %d}</td><td class='tk'>{t}</td><td style='text-align:left'>{e_}{' '+chip('BINARY',RED) if b_ else ''}</td>"
+                      f"<td>{(d0-today).days}d</td><td>{pctf(w_,1,False) if w_ else DASH}</td></tr>")
+        st.markdown(term_table(["Date","Ticker","Event","In","% Book"],rh,"act"), unsafe_allow_html=True)
+        st.caption("Earnings dates from Finnhub (Yahoo as fallback). Macro and binary events from book.json > events.")
+    else: st.info("No catalysts found in the next 60 days.")
+
+    # ---------- signal log: what the indicators said when I acted ----------
+    st.markdown("<hr>", unsafe_allow_html=True)
+    st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                f"<b>SIGNAL LOG</b> &nbsp;<span style='color:{MUT}'>what the indicators said, and what I did</span></div>", unsafe_allow_html=True)
+    bh=[]
+    for t in tickers:
+        s_=_close(t)
+        if len(s_)>=60: bh.append((s_>s_.rolling(50).mean()).where(s_.rolling(50).mean().notna()).rename(t))
+    breadth=(pd.concat(bh,axis=1).mean(axis=1)*100) if bh else pd.Series(dtype=float)
+    vixs=mk["^VIX"].dropna() if (len(mk) and "^VIX" in mk.columns) else pd.Series(dtype=float)
+    spy_=hist["SPY"].dropna() if "SPY" in hist.columns else pd.Series(dtype=float)
+    spy200=(spy_/spy_.rolling(200).mean()-1)*100 if len(spy_)>=200 else pd.Series(dtype=float)
+    trd=pd.DataFrame(load_trades())
+    if len(trd):
+        trd["dt"]=pd.to_datetime(trd["date"],format="%m/%d/%Y",errors="coerce")
+        trd=trd[trd["dt"]>=pd.Timestamp(today)-pd.Timedelta(days=183)]
+    if len(vixs) or len(breadth):
+        fig=make_subplots(specs=[[{"secondary_y":True}]])
+        if len(breadth): fig.add_trace(go.Scatter(x=breadth.index[-126:],y=breadth.tail(126),name="% of my names above 50-day",line=dict(color=BLUE,width=1.8)),secondary_y=False)
+        if len(vixs): fig.add_trace(go.Scatter(x=vixs.index[-126:],y=vixs.tail(126),name="VIX",line=dict(color=RED,width=1.4)),secondary_y=True)
+        if len(trd) and len(breadth):
+            for lab,col,sym in [("Buy",GREEN,"triangle-up"),("Addition",GREEN,"triangle-up"),("Trim",GOLD,"triangle-down"),("Sell",RED,"triangle-down")]:
+                sub=trd[trd["label"]==lab]
+                if len(sub):
+                    yy=breadth.reindex(sub["dt"],method="ffill")
+                    fig.add_trace(go.Scatter(x=sub["dt"],y=yy.values,mode="markers",name=lab,marker=dict(color=col,size=10,symbol=sym,line=dict(color=BG,width=1)),
+                                             text=sub["ticker"],hovertemplate="%{text} "+lab+"<extra></extra>"),secondary_y=False)
+        fig.add_hline(y=20,line=dict(color=GREEN,dash="dot",width=1),secondary_y=False)
+        fig.update_layout(**PLOT,height=340,legend=dict(orientation="h",y=1.1))
+        fig.update_yaxes(title_text="% above 50-day",range=[0,100],gridcolor=GRID,secondary_y=False); fig.update_yaxes(title_text="VIX",gridcolor=GRID,showgrid=False,secondary_y=True)
+        st.plotly_chart(fig, width='stretch')
+    if len(trd):
+        rh=[]
+        for r_ in trd.sort_values("dt",ascending=False).head(20).itertuples():
+            def at(srs):
+                if not len(srs): return None
+                v_=srs[:r_.dt].dropna()
+                return float(v_.iloc[-1]) if len(v_) else None
+            v1,v2,v3=at(vixs),at(breadth),at(spy200)
+            col={"Buy":GREEN,"Addition":GREEN,"Trim":GOLD,"Sell":RED,"Short":PURPLE,"Cover":BLUE}.get(r_.label,MUT)
+            read=("fear" if (v1 or 0)>=30 else "complacent" if (v1 or 99)<21 else "elevated") if v1 else DASH
+            rh.append(f"<tr><td>{r_.date}</td><td class='tk'>{r_.ticker}</td><td style='text-align:left'>{chip(r_.label,col)}</td><td>{money(r_.amount,0)}</td>"
+                      f"<td>{numf(v1,1) if v1 else DASH} <span style='color:{MUT}'>{read}</span></td><td>{numf(v2,0,'%') if v2 is not None else DASH}</td>"
+                      f"<td class='{cls(v3)}'>{numf(v3,1,'%') if v3 is not None else DASH}</td></tr>")
+        st.markdown(term_table(["Date","Ticker","Action","Amount","VIX that day","My names > 50-day","S&P vs 200-day"],rh,"act"), unsafe_allow_html=True)
+        st.caption("Each trade from the last six months next to the market read on that day: the hedge-log habit from the memo, filled in automatically from trades.json.")
+
+with tabs[2]:
     m1,m2=st.columns([1,2])
     with m1:
         st.subheader("Risk metrics")
@@ -603,7 +1038,7 @@ with tabs[1]:
                 "Days to Exit":numf(days,1) if days is not None else DASH,"Weight":pctf(r["Weight"],1,False)}))
         st.dataframe(pd.DataFrame(lr), width='stretch', hide_index=True, height=300)
 
-with tabs[2]:
+with tabs[3]:
     # ================= personal liquidity: cash, margin, cash flows =================
     cf=load_cashflows(); ev=cf.get("events",[]) if cf else []
     st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
@@ -772,162 +1207,8 @@ with tabs[2]:
             fig.update_layout(**PLOT,height=max(320,22*len(hv)),xaxis=dict(type="log",title="$ADV (log)",gridcolor=GRID),yaxis=dict(gridcolor=GRID))
             st.plotly_chart(fig, width='stretch')
 
-with tabs[3]:
+with tabs[4]:
     # ================= TECHNICALS: desk-style read, tied to the Technicals Study Guide =================
-    from plotly.subplots import make_subplots
-    ox=fetch_ohlcv(tickers)
-    mk=fetch_market()
-    def _ser(field,t):
-        try: return ox[field][t].dropna()
-        except Exception: return pd.Series(dtype=float)
-    def _close(t):
-        s=_ser("Close",t)
-        if len(s)<30 and t in hist.columns: s=hist[t].dropna()
-        return s
-    def rsi_w(s,n=14):
-        """RSI (Relative Strength Index), Wilder smoothing."""
-        d_=s.diff(); up=d_.clip(lower=0).ewm(alpha=1/n,adjust=False).mean(); dn=(-d_.clip(upper=0)).ewm(alpha=1/n,adjust=False).mean()
-        return 100-100/(1+up/dn.replace(0,np.nan))
-    iwm=hist["IWM"].dropna() if "IWM" in hist.columns else pd.Series(dtype=float)
-
-    def tech(t):
-        s=_close(t); o=dict(t=t,ok=len(s)>=60)
-        if not o["ok"]: return o
-        px_=float(s.iloc[-1])
-        ma={n:(float(s.rolling(n).mean().iloc[-1]) if len(s)>=n else None) for n in (5,10,20,21,50,150,200)}
-        o["px"]=px_
-        for n in (20,50,200): o[f"d{n}"]=(px_/ma[n]-1) if ma[n] else None
-        # Stage analysis (Weinstein): 30-week (~150-day) average and its slope
-        if len(s)>=170:
-            m150=s.rolling(150).mean(); slope=float(m150.iloc[-1]/m150.iloc[-21]-1)
-            above=px_>float(m150.iloc[-1])
-            if above and slope>0.005: o["stage"]=2                      # advancing
-            elif (not above) and slope<-0.005: o["stage"]=4             # declining
-            elif above: o["stage"]=3 if px_>=float(s.tail(120).max())*0.9 else 1   # flat MA near highs = topping, else basing
-            else: o["stage"]=3 if slope>0.005 else 1                    # losing a rising MA = topping, flat MA below = basing
-        else: o["stage"]=None
-        # Dip-buyer's checklist (Ryan): reclaim 5, 10, 21-day, then 5 > 10 > 21
-        if ma[21]:
-            chk=[px_>ma[5],px_>ma[10],px_>ma[21],(ma[5]>ma[10]>ma[21])]
-            o["chk"]=sum(chk)
-        else: o["chk"]=None
-        # Golden / death cross (50 vs 200-day)
-        if len(s)>=210:
-            m50=s.rolling(50).mean(); m200=s.rolling(200).mean(); diff=(m50-m200).dropna()
-            sgn=np.sign(diff); flips=sgn.ne(sgn.shift()).iloc[1:]
-            last=flips[flips].index[-1] if flips.any() else None
-            o["cross"]="GOLDEN" if diff.iloc[-1]>0 else "DEATH"
-            o["cross_days"]=int((diff.index[-1]-last).days) if last is not None else None
-            # Stretch: distance from 200-day as a z-score of its own 1y history
-            dist=(s/m200-1).dropna()
-            o["stretch_z"]=float((dist.iloc[-1]-dist.mean())/dist.std()) if len(dist)>20 and dist.std() else None
-        else: o["cross"]=None; o["cross_days"]=None; o["stretch_z"]=None
-        r=rsi_w(s); o["rsi"]=float(r.iloc[-1]) if not np.isnan(r.iloc[-1]) else None
-        # Oversold vs sold out (Bob): oversold = price; sold out = price + time (low retested at least twice)
-        lo30=float(s.tail(30).min()); near=s.tail(30)[s.tail(30)<=lo30*1.03]
-        tests=0; lastd=None
-        for dt_ in near.index:
-            if lastd is None or (dt_-lastd).days>=5: tests+=1
-            lastd=dt_
-        o["oversold"]=o["rsi"] is not None and o["rsi"]<30
-        o["soldout"]=o["oversold"] and tests>=2 or (o["rsi"] is not None and o["rsi"]<40 and tests>=3)
-        o["roc63"]=float(s.iloc[-1]/s.iloc[-64]-1) if len(s)>64 else None
-        o["roc126"]=float(s.iloc[-1]/s.iloc[-127]-1) if len(s)>127 else None
-        macd=s.ewm(span=12,adjust=False).mean()-s.ewm(span=26,adjust=False).mean(); sig=macd.ewm(span=9,adjust=False).mean()
-        h=macd-sig; o["macd_h"]=float(h.iloc[-1]); o["macd_turn"]=(h.iloc[-1]>0)!=(h.iloc[-4]>0) if len(h)>4 else False
-        mid=s.rolling(20).mean(); sd=s.rolling(20).std()
-        o["pctb"]=float((px_-(mid-2*sd).iloc[-1])/((4*sd).iloc[-1])) if sd.iloc[-1] else None
-        bw=(4*sd/mid).dropna(); o["squeeze"]=bool(len(bw)>120 and bw.iloc[-1]<=bw.tail(126).quantile(0.1))
-        # Relative strength vs IWM (iShares Russell 2000 ETF) - ratio chart, 3-month change
-        if len(iwm):
-            ratio=(s/iwm.reindex(s.index).ffill()).dropna()
-            o["rs63"]=float(ratio.iloc[-1]/ratio.iloc[-64]-1) if len(ratio)>64 else None
-            o["rs_up"]=bool(len(ratio)>50 and ratio.iloc[-1]>ratio.rolling(50).mean().iloc[-1])
-        else: o["rs63"]=None; o["rs_up"]=None
-        hi52=float(s.tail(252).max()); o["off_hi"]=px_/hi52-1
-        o["sup"]=float(s.tail(20).min()); o["res"]=float(s.tail(20).max())
-        o["at20lo"]=px_<=float(s.tail(20).min())*1.001
-        o["day"]=float(s.iloc[-1]/s.iloc[-2]-1)
-        # Volume: up/down volume (20d), capitulation, OBV (On-Balance Volume) slope
-        v=_ser("Volume",t).reindex(s.index)
-        o["udv"]=o["capit"]=o["obv_up"]=None
-        if v.notna().sum()>=60:
-            ch=s.diff(); upv=v.where(ch>0,0).tail(20).sum(); dnv=v.where(ch<0,0).tail(20).sum()
-            o["udv"]=float(upv/dnv) if dnv else None
-            v50=v.rolling(50).mean(); rets=s.pct_change()
-            cap=((v>=2*v50)&(rets<=-0.03)).tail(10)
-            o["capit"]=bool(cap.any())
-            obv=(np.sign(ch).fillna(0)*v.fillna(0)).cumsum()
-            o["obv_up"]=bool(obv.iloc[-1]>obv.iloc[-21])
-        # Candles on the last session (needs open/high/low)
-        op=_ser("Open",t); hi=_ser("High",t); lo=_ser("Low",t)
-        o["candle"]=None
-        if len(op) and len(hi) and len(lo) and op.index[-1]==s.index[-1]:
-            O,H,Lw,C=float(op.iloc[-1]),float(hi.iloc[-1]),float(lo.iloc[-1]),px_
-            rng_=H-Lw; body=abs(C-O)
-            if rng_>0:
-                lw=min(O,C)-Lw; uw=H-max(O,C); down5=len(s)>6 and C<float(s.iloc[-6])
-                if body<=0.1*rng_: o["candle"]="DOJI"
-                elif lw>=2*body and uw<=body and down5: o["candle"]="HAMMER"
-                elif uw>=2*body and lw<=body and not down5: o["candle"]="SHOOTING STAR"
-        # Setups straight from the study guide
-        setups=[]
-        if len(s)>=70:
-            prior_lo=float(s.iloc[-70:-10].min())
-            broke=s.tail(10)<prior_lo
-            if broke.any() and px_>prior_lo: setups.append(("FALSE BREAKDOWN",GREEN,f"Broke {money(prior_lo,2)} support and reclaimed it; stop below {money(float(s.tail(10).min()),2)}."))
-        if ma[200] and len(s)>=6:
-            m200s=s.rolling(200).mean()
-            big=((s.pct_change()>=0.04)&(s<m200s)).tail(5)
-            if big.any(): setups.append(("BIG UP DAY BELOW 200",GOLD,"4%+ rally under the 200-day; these have weak follow-through. Don't chase the first rally."))
-        if o["soldout"]: setups.append(("SOLD OUT",GREEN,"Oversold on price and time (low tested 2+ times). Bob: sold-out lows are the buyable ones."))
-        elif o["oversold"]: setups.append(("OVERSOLD",BLUE,"RSI under 30. Bounce trade only; size small until the low is retested."))
-        if o["rsi"] is not None and o["rsi"]>70: setups.append(("OVERBOUGHT",GOLD,"RSI over 70. Strong uptrends ignore it; weak ones fail here."))
-        if o["stretch_z"] is not None and abs(o["stretch_z"])>=2:
-            setups.append(("STRETCHED",RED if o["stretch_z"]>0 else BLUE,f"{o['stretch_z']:+.1f} sigma from its usual distance to the 200-day."))
-        if o["capit"]: setups.append(("CAPITULATION VOL",PURPLE,"Down 3%+ on 2x normal volume in the last 2 weeks. Volume shows the fight was big, not who won."))
-        if o["squeeze"]: setups.append(("BB SQUEEZE",BLUE,"Bollinger Band width in its bottom 10% of 6 months; a range break is coming."))
-        if o["cross_days"] is not None and o["cross_days"]<=15: setups.append((f"NEW {o['cross']} CROSS",GREEN if o["cross"]=="GOLDEN" else RED,"50-day crossed the 200-day in the last 3 weeks. Crosses confirm, they lag."))
-        if o["candle"]=="HAMMER": setups.append(("HAMMER",GREEN,"Long lower wick after a decline: sellers rejected. Needs confirmation."))
-        if o["candle"]=="DOJI" and o["d20"] and o["d20"]>0: setups.append(("DOJI AFTER BOUNCE",GOLD,"Indecision after a rally; the bounce may be tiring."))
-        o["setups"]=setups
-        # ---- Composite rating: every technical on the sheet scored, summed, scaled to -100..+100 ----
-        P=[]   # (group, signal, reading, points, max points)
-        def add(g,nm,rd,pts,mx): P.append((g,nm,rd,pts,mx))
-        stg=o["stage"]; add("Trend","Weinstein stage",f"Stage {stg}" if stg else DASH,{2:2,1:0,3:-1,4:-2}.get(stg,0),2)
-        for n_ in (20,50,200):
-            v=o.get(f"d{n_}")
-            if v is not None: add("Trend",f"Price vs {n_}-day",pctf(v),1 if v>0 else -1,1)
-        if o["cross"]: add("Trend","50/200 cross",o["cross"].title(),1 if o["cross"]=="GOLDEN" else -1,1)
-        if o["chk"] is not None: add("Trend","Dip-buyer checklist",f"{o['chk']}/4",(o["chk"]-2)/2,1)
-        r_=o["rsi"]
-        if r_ is not None: add("Momentum","RSI 14",f"{r_:.0f}",1 if r_<30 else -1 if r_>70 else 0.5 if r_>=50 else -0.5,1)
-        add("Momentum","Oversold vs sold out","sold out" if o["soldout"] else "oversold" if o["oversold"] else "neither",1 if o["soldout"] else 0,1)
-        for k_,nm in (("roc63","ROC 3-month"),("roc126","ROC 6-month")):
-            if o[k_] is not None: add("Momentum",nm,pctf(o[k_]),1 if o[k_]>0 else -1,1)
-        add("Momentum","MACD histogram",("above zero" if o["macd_h"]>0 else "below zero")+(" (new)" if o["macd_turn"] else ""),1 if o["macd_h"]>0 else -1,1)
-        if o["rs63"] is not None: add("Relative strength","RS vs IWM, 3-month",pctf(o["rs63"]),1 if o["rs63"]>0 else -1,1)
-        if o["rs_up"] is not None: add("Relative strength","RS line vs its 50-day","above" if o["rs_up"] else "below",1 if o["rs_up"] else -1,1)
-        if o["pctb"] is not None: add("Bands & stretch","Bollinger %B",f"{o['pctb']:.2f}",1 if o["pctb"]<0.05 else -1 if o["pctb"]>0.95 else 0,1)
-        if o["stretch_z"] is not None: add("Bands & stretch","Stretch from 200-day",f"{o['stretch_z']:+.1f} sigma",1 if o["stretch_z"]<=-2 else -1 if o["stretch_z"]>=2 else 0,1)
-        if o["udv"] is not None: add("Volume","Up/down volume, 20-day",f"{o['udv']:.2f}",1 if o["udv"]>1.2 else -1 if o["udv"]<0.8 else 0,1)
-        if o["obv_up"] is not None: add("Volume","OBV trend, 1-month","rising" if o["obv_up"] else "falling",1 if o["obv_up"] else -1,1)
-        if o["capit"] is not None: add("Volume","Capitulation volume","yes" if o["capit"] else "no",0.5 if o["capit"] else 0,0.5)
-        cd=o["candle"]; add("Candles & setups","Last candle",cd.title() if cd else "none",
-            1 if cd=="HAMMER" else -1 if cd=="SHOOTING STAR" else -0.5 if (cd=="DOJI" and (o["d20"] or 0)>0) else 0,1)
-        names=[x[0] for x in setups]
-        add("Candles & setups","False breakdown","yes" if "FALSE BREAKDOWN" in names else "no",1 if "FALSE BREAKDOWN" in names else 0,1)
-        add("Candles & setups","Big up day below 200-day","yes" if "BIG UP DAY BELOW 200" in names else "no",-1 if "BIG UP DAY BELOW 200" in names else 0,1)
-        mx=sum(p[4] for p in P) or 1; tot=sum(p[3] for p in P)
-        o["pts"]=P; o["raw"]=tot; o["max"]=mx
-        o["score"]=100*tot/mx
-        o["rating"]="BUY" if o["score"]>=25 else "SELL" if o["score"]<=-25 else "HOLD"
-        o["grp"]={}
-        for g,_,_,p_,m_ in P:
-            a_,b_=o["grp"].get(g,(0,0)); o["grp"][g]=(a_+p_,b_+m_)
-        return o
-
-    T=[tech(t) for t in tickers]; TT=[x for x in T if x.get("ok")]
     if not TT:
         st.info("Technicals need live price history from Yahoo (reload in a minute).")
     else:
@@ -1140,7 +1421,7 @@ with tabs[3]:
         st.caption(f"{pick}: {cur['rating']} ({cur['score']:+.0f}), stage {cur['stage'] or DASH}, {cur['chk'] if cur['chk'] is not None else DASH}/4 on the dip checklist, RSI {numf(cur['rsi'],0)}, "
                    f"20-day support {money(cur['sup'],2)} / resistance {money(cur['res'],2)}. Levels are zones, not exact prices: write the level down before the test.")
 
-with tabs[4]:
+with tabs[5]:
     st.subheader("Volatility - realized vs GARCH(1,1) forecast")
     vrows=[]; exps=[]
     for t in tickers:
@@ -1169,7 +1450,7 @@ with tabs[4]:
     else:
         st.info("Volatility needs live price history (deploy to populate).")
 
-with tabs[5]:
+with tabs[6]:
     st.subheader("Best short-term calls (~2-week expiry, ~0.40 delta)")
     opts=fetch_options(tickers)
     if not opts:
@@ -1190,7 +1471,59 @@ with tabs[5]:
         st.markdown(term_table(["Ticker","Expiry","Strike","Mid","DTE","Delta","B/E","P(win)","Edge","Liq"],rhtml), unsafe_allow_html=True)
         st.caption("Edge = (GARCH vol - market IV)/IV. BS delta/P(win), r=0. Educational only, not a recommendation.")
 
-with tabs[6]:
+    # ================= HEDGE SIZER: a put spread that fits the book =================
+    st.markdown("<hr>", unsafe_allow_html=True)
+    st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                f"<b>HEDGE SIZER</b> &nbsp;<span style='color:{MUT}'>put spread against the AI cluster</span></div>", unsafe_allow_html=True)
+    hc=st.columns(4)
+    under=hc[0].selectbox("Hedge with", ["SMH","QQQ","IWM","SPY"], index=0)
+    l_otm=hc[1].slider("Long put % below spot", 0, 15, 5)
+    s_otm=hc[2].slider("Short put % below spot", 5, 30, 15)
+    shock=hc[3].slider("Stress move in the hedge ETF (%)", 5, 30, 15)
+    ai_cols=[t for t in df[df["Theme"]=="AI infrastructure"]["Ticker"] if t in hist.columns]
+    ai_mv=float(df[df["Theme"]=="AI infrastructure"]["MV"].sum())
+    ps=fetch_put_spread(under, l_otm/100, s_otm/100)
+    hser=ps.get("hist") if ps else None
+    if not ps or not ai_mv:
+        st.info("Hedge sizing needs live option or price data for the hedge ETF.")
+    else:
+        beta_h=None
+        if ai_cols and hser is not None and len(hser)>60:
+            w=df.set_index("Ticker").loc[ai_cols,"MV"]; w=w/w.sum()
+            cr=(hist[ai_cols].pct_change()*w.values).sum(axis=1)
+            hr=hser.pct_change().reindex(cr.index)
+            j=pd.concat([cr,hr],axis=1).dropna()
+            if len(j)>60 and j.iloc[:,1].var(): beta_h=float(np.cov(j.iloc[:,0],j.iloc[:,1])[0,1]/j.iloc[:,1].var())
+        beta_h=beta_h if (beta_h and beta_h>0) else 1.0
+        S=ps["spot"]; K1=ps["K1"]; K2=ps["K2"]; debit=ps["debit"]
+        S2=S*(1-shock/100)
+        pay=max(K1-S2,0)-max(K2-S2,0)-debit
+        loss=ai_mv*beta_h*shock/100
+        n_=loss/(pay*100) if pay>0 else None
+        k=st.columns(6)
+        k[0].metric("AI cluster", money(ai_mv), pctf(ai_mv/nav,0,False)+" of book", delta_color="off")
+        k[1].metric(f"Beta to {under}", numf(beta_h,2))
+        k[2].metric(f"Cluster loss if {under} -{shock}%", money(-loss))
+        k[3].metric("Spread", f"{K1:g} / {K2:g}", f"{ps['exp']} ({ps['dte']}d)", delta_color="off")
+        k[4].metric("Cost per contract", money(debit*100), ("live chain" if ps["live"] else "model price"), delta_color="off")
+        k[5].metric(f"Contracts to offset", numf(n_,2) if n_ else DASH, (f"1 contract = {1/n_:.0%} of the loss" if n_ else None), delta_color="off")
+        st.caption(f"Buy the {K1:g} put, sell the {K2:g} put on {under} ({money(S,2)}). Max loss = debit ({money(debit*100)} per contract); max gain = width - debit "
+                   f"({money((K1-K2-debit)*100)}). Payoff per contract at a {shock}% drop: {money(pay*100)}. "
+                   "If one contract over-hedges the cluster, use a narrower spread, a cheaper ETF or cash: the memo's point that one index put is bigger than the whole account. "
+                   + ("Prices from the live option chain (mid)." if ps["live"] else "Option chain unavailable, so prices are Black-Scholes estimates from 20-day realized vol x 1.2."))
+        xs=np.linspace(S*0.65,S*1.05,80)
+        hedge_pl=[(max(K1-x,0)-max(K2-x,0)-debit)*100*(n_ or 1) for x in xs]
+        clus_pl=[ai_mv*beta_h*(x/S-1) for x in xs]
+        fig=go.Figure()
+        fig.add_trace(go.Scatter(x=(xs/S-1)*100,y=clus_pl,name="AI cluster P&L",line=dict(color=RED,width=1.5,dash="dot")))
+        fig.add_trace(go.Scatter(x=(xs/S-1)*100,y=hedge_pl,name=f"Put spread x{numf(n_ or 1,2)}",line=dict(color=GREEN,width=1.5,dash="dot")))
+        fig.add_trace(go.Scatter(x=(xs/S-1)*100,y=np.array(clus_pl)+np.array(hedge_pl),name="Hedged",line=dict(color=BLUE,width=2.4)))
+        fig.add_hline(y=0,line=dict(color=MUT,width=1))
+        fig.update_layout(**PLOT,height=300,xaxis=dict(title=f"{under} move (%)",gridcolor=GRID),yaxis=dict(tickprefix="$",gridcolor=GRID),legend=dict(orientation="h"))
+        st.plotly_chart(fig, width='stretch')
+
+
+with tabs[7]:
     st.subheader("News - portfolio holdings")
     news=fetch_news(tickers)
     if not news:
@@ -1210,7 +1543,7 @@ with tabs[6]:
                        f"<div class='mono' style='color:{MUT};font-size:.72rem;margin-top:3px'>{pub} &nbsp; {ago}</div></div>")
         st.markdown("".join(out), unsafe_allow_html=True)
 
-with tabs[7]:
+with tabs[8]:
     st.subheader("Income & dividends")
     ic=st.columns(3)
     ic[0].metric("Total Annual Income", money(total_inc))
@@ -1227,7 +1560,7 @@ with tabs[7]:
             "Yld on Cost":pctf(rate/r["Avg_Cost"],2,False) if (rate and r["Avg_Cost"]) else DASH}))
     st.dataframe(pd.DataFrame(irows), width='stretch', hide_index=True, height=480)
 
-with tabs[8]:
+with tabs[9]:
     st.subheader("Valuation")
     v=pd.DataFrame({"Ticker":df["Ticker"],"Mkt Cap":[bn(gi(info.get(t),"marketCap")) for t in df["Ticker"]],
         "P/E":[numf(gi(info.get(t),"trailingPE"),1) for t in df["Ticker"]],
@@ -1237,7 +1570,7 @@ with tabs[8]:
         "EV/EBITDA":[numf(gi(info.get(t),"enterpriseToEbitda"),1) for t in df["Ticker"]]})
     st.dataframe(v, width='stretch', hide_index=True, height=560)
 
-with tabs[9]:
+with tabs[10]:
     st.subheader("Profitability")
     p=pd.DataFrame({"Ticker":df["Ticker"],
         "Gross Margin":[pctf(gi(info.get(t),"grossMargins"),1,False) for t in df["Ticker"]],
@@ -1248,17 +1581,36 @@ with tabs[9]:
         "Rev Growth":[pctf(gi(info.get(t),"revenueGrowth"),1) for t in df["Ticker"]]})
     st.dataframe(p, width='stretch', hide_index=True, height=560)
 
-with tabs[10]:
-    st.subheader("Investment theses")
-    seeded=df[df["Thesis"].astype(str).str.len()>0]
-    if len(seeded)==0: st.write("No theses filled in yet.")
-    for _,r in seeded.iterrows():
-        with st.expander(f"{r['Ticker']}  [{r['Status'] or 'note'}]   ({pctf(r['PnL_pct'])})"):
-            st.write(f"**Thesis:** {r['Thesis']}")
-            if r["Kill"]: st.write(f"**Kill criteria:** {r['Kill']}")
-
-
 with tabs[11]:
+    def chip(txt,col): return f"<span class='pill' style='background:{col}22;color:{col}'>{txt}</span>"
+    st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                f"<b>THESIS BOOK</b> &nbsp;<span style='color:{MUT}'>why I own it, what kills it, and what the tape says</span></div>", unsafe_allow_html=True)
+    n_th=int((df["Thesis"].astype(str).str.len()>0).sum()); n_k=int((df["Kill"].astype(str).str.len()>0).sum())
+    k=st.columns(4)
+    k[0].metric("Theses written", f"{n_th} / {len(df)}"); k[1].metric("Kill criteria written", f"{n_k} / {len(df)}")
+    k[2].metric("Levels written", f"{sum(1 for t in tickers if t in STOPS)} / {len(df)}")
+    disagree=[r_.Ticker for r_ in df.itertuples() if TECH.get(r_.Ticker,{}).get("rating")=="SELL"]
+    k[3].metric("Tape disagrees (SELL)", len(disagree), ", ".join(disagree[:4])+("..." if len(disagree)>4 else ""), delta_color="off")
+    RC={"BUY":GREEN,"HOLD":GOLD,"SELL":RED}
+    rh=[]
+    for r_ in df.sort_values(["Theme","MV"],ascending=[True,False]).itertuples():
+        x=TECH.get(r_.Ticker,{}); rt=x.get("rating")
+        th=str(r_.Thesis or ""); kl=str(r_.Kill or "")
+        lv=STOPS.get(r_.Ticker); ed=EARN.get(r_.Ticker)
+        gaps=[g for g,ok in (("thesis",th),("kill",kl),("level",lv)) if not ok]
+        rh.append(f"<tr><td class='tk'>{r_.Ticker}</td><td style='text-align:left;color:{MUT}'>{r_.Theme}</td>"
+                  f"<td>{pctf(r_.W_nav,1,False)}</td><td class='{cls(r_.PnL_pct)}'>{pctf(r_.PnL_pct)}</td>"
+                  f"<td style='text-align:left;max-width:340px;white-space:normal'>{th or chip('WRITE IT',GOLD)}</td>"
+                  f"<td style='text-align:left;max-width:240px;white-space:normal'>{kl or chip('WRITE IT',GOLD)}</td>"
+                  f"<td>{money(lv,2) if lv else DASH}</td><td>{ed or DASH}</td>"
+                  f"<td style='text-align:left'>{chip(rt,RC[rt]) if rt else DASH} <span class='{cls(x.get('score'))}'>{x.get('score',0):+.0f}</span></td></tr>")
+    st.markdown(term_table(["Ticker","Theme","% Book","P&L","Thesis","Kill criteria","Level","Next Earnings","Tape"],rh,"act"), unsafe_allow_html=True)
+    st.caption("Thesis and kill criteria come from holdings.json (thesis / kill fields); levels from book.json > stops; Tape = the composite technical rating. "
+               "Where the thesis says own it and the tape says SELL, that is the conversation to have with yourself before the next print: "
+               "decide in advance which one gets the last word on sizing.")
+
+
+with tabs[12]:
     trades=load_trades()
     if not trades:
         st.info("No trade history loaded.")

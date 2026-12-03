@@ -1,0 +1,28 @@
+{
+  "_readme": "Greg's book rules (from 'What the Selloff Taught Me About My Book', Nov 24 2026). Edit freely: the dashboard reads this file live.",
+  "rules": {
+    "small_cap_max_mcap": 2000000000,
+    "small_cap_max_weight_into_earnings": 0.06,
+    "earnings_window_days": 21,
+    "theme_cap": 0.30,
+    "single_name_soft_cap": 0.10,
+    "vix_grosses_down": 30,
+    "min_cash_when_risk_off": 0.10
+  },
+  "themes": {
+    "AI infrastructure": ["NVDA", "COHR", "CEG", "META", "GOOGL", "AMZN", "Q", "AMD", "MSFT", "MRVL", "CRDO", "ENTG", "VST", "CRWV"],
+    "Fintech & payments": ["KSPI", "KLAR", "LSAK"],
+    "Small-cap special situations": ["GRPN", "JAKK", "XNET"],
+    "Defense & space": ["LHX", "RKLB"],
+    "Cybersecurity": ["TENB"],
+    "Healthcare": ["OSCR"],
+    "Consumer defensive": ["MUSA"]
+  },
+  "stops": {},
+  "events": [
+    {"date": "2026-12-04", "ticker": "MACRO", "event": "November payrolls", "binary": false},
+    {"date": "2026-12-09", "ticker": "MACRO", "event": "FOMC decision (hike expected)", "binary": false},
+    {"date": "2026-12-10", "ticker": "MACRO", "event": "November CPI", "binary": false},
+    {"date": "2027-01-31", "ticker": "LSAK", "event": "Bank Zero long-stop date: deal must close", "binary": true, "loss_if_fails": 0.40}
+  ]
+}
