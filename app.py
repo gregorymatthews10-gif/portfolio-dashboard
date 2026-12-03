@@ -891,16 +891,40 @@ with tabs[3]:
         if o["candle"]=="HAMMER": setups.append(("HAMMER",GREEN,"Long lower wick after a decline: sellers rejected. Needs confirmation."))
         if o["candle"]=="DOJI" and o["d20"] and o["d20"]>0: setups.append(("DOJI AFTER BOUNCE",GOLD,"Indecision after a rally; the bounce may be tiring."))
         o["setups"]=setups
-        # Composite (-2 to +2): trend + structure + momentum + relative strength + volume
-        sc=0.0
-        sc+={2:0.75,1:0,3:-0.25,4:-0.75}.get(o["stage"],0)
-        sc+=0.25 if (o["d200"] or 0)>0 else -0.25
-        sc+=((o["chk"] or 0)-2)/4
-        sc+=0.25 if o["macd_h"]>0 else -0.25
-        sc+=(0.25 if o["rs_up"] else -0.25) if o["rs_up"] is not None else 0
-        if o["udv"] is not None: sc+=0.25 if o["udv"]>1.2 else -0.25 if o["udv"]<0.8 else 0
-        if o["soldout"]: sc+=0.25
-        o["score"]=max(-2.0,min(2.0,sc))
+        # ---- Composite rating: every technical on the sheet scored, summed, scaled to -100..+100 ----
+        P=[]   # (group, signal, reading, points, max points)
+        def add(g,nm,rd,pts,mx): P.append((g,nm,rd,pts,mx))
+        stg=o["stage"]; add("Trend","Weinstein stage",f"Stage {stg}" if stg else DASH,{2:2,1:0,3:-1,4:-2}.get(stg,0),2)
+        for n_ in (20,50,200):
+            v=o.get(f"d{n_}")
+            if v is not None: add("Trend",f"Price vs {n_}-day",pctf(v),1 if v>0 else -1,1)
+        if o["cross"]: add("Trend","50/200 cross",o["cross"].title(),1 if o["cross"]=="GOLDEN" else -1,1)
+        if o["chk"] is not None: add("Trend","Dip-buyer checklist",f"{o['chk']}/4",(o["chk"]-2)/2,1)
+        r_=o["rsi"]
+        if r_ is not None: add("Momentum","RSI 14",f"{r_:.0f}",1 if r_<30 else -1 if r_>70 else 0.5 if r_>=50 else -0.5,1)
+        add("Momentum","Oversold vs sold out","sold out" if o["soldout"] else "oversold" if o["oversold"] else "neither",1 if o["soldout"] else 0,1)
+        for k_,nm in (("roc63","ROC 3-month"),("roc126","ROC 6-month")):
+            if o[k_] is not None: add("Momentum",nm,pctf(o[k_]),1 if o[k_]>0 else -1,1)
+        add("Momentum","MACD histogram",("above zero" if o["macd_h"]>0 else "below zero")+(" (new)" if o["macd_turn"] else ""),1 if o["macd_h"]>0 else -1,1)
+        if o["rs63"] is not None: add("Relative strength","RS vs IWM, 3-month",pctf(o["rs63"]),1 if o["rs63"]>0 else -1,1)
+        if o["rs_up"] is not None: add("Relative strength","RS line vs its 50-day","above" if o["rs_up"] else "below",1 if o["rs_up"] else -1,1)
+        if o["pctb"] is not None: add("Bands & stretch","Bollinger %B",f"{o['pctb']:.2f}",1 if o["pctb"]<0.05 else -1 if o["pctb"]>0.95 else 0,1)
+        if o["stretch_z"] is not None: add("Bands & stretch","Stretch from 200-day",f"{o['stretch_z']:+.1f} sigma",1 if o["stretch_z"]<=-2 else -1 if o["stretch_z"]>=2 else 0,1)
+        if o["udv"] is not None: add("Volume","Up/down volume, 20-day",f"{o['udv']:.2f}",1 if o["udv"]>1.2 else -1 if o["udv"]<0.8 else 0,1)
+        if o["obv_up"] is not None: add("Volume","OBV trend, 1-month","rising" if o["obv_up"] else "falling",1 if o["obv_up"] else -1,1)
+        if o["capit"] is not None: add("Volume","Capitulation volume","yes" if o["capit"] else "no",0.5 if o["capit"] else 0,0.5)
+        cd=o["candle"]; add("Candles & setups","Last candle",cd.title() if cd else "none",
+            1 if cd=="HAMMER" else -1 if cd=="SHOOTING STAR" else -0.5 if (cd=="DOJI" and (o["d20"] or 0)>0) else 0,1)
+        names=[x[0] for x in setups]
+        add("Candles & setups","False breakdown","yes" if "FALSE BREAKDOWN" in names else "no",1 if "FALSE BREAKDOWN" in names else 0,1)
+        add("Candles & setups","Big up day below 200-day","yes" if "BIG UP DAY BELOW 200" in names else "no",-1 if "BIG UP DAY BELOW 200" in names else 0,1)
+        mx=sum(p[4] for p in P) or 1; tot=sum(p[3] for p in P)
+        o["pts"]=P; o["raw"]=tot; o["max"]=mx
+        o["score"]=100*tot/mx
+        o["rating"]="BUY" if o["score"]>=25 else "SELL" if o["score"]<=-25 else "HOLD"
+        o["grp"]={}
+        for g,_,_,p_,m_ in P:
+            a_,b_=o["grp"].get(g,(0,0)); o["grp"][g]=(a_+p_,b_+m_)
         return o
 
     T=[tech(t) for t in tickers]; TT=[x for x in T if x.get("ok")]
@@ -968,11 +992,59 @@ with tabs[3]:
             fig.update_layout(**PLOT,height=260,yaxis=dict(range=[0,100],ticksuffix="%",gridcolor=GRID),xaxis=dict(gridcolor=GRID),title=dict(text="% of my holdings above their 50-day",font=dict(size=13)))
             st.plotly_chart(fig, width='stretch')
 
+        # ---------- 3. Composite rating ----------
+        st.markdown("<hr>", unsafe_allow_html=True)
+        st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                    f"<b>COMPOSITE TECHNICAL RATING</b> &nbsp;<span style='color:{MUT}'>every signal on this tab, scored and summed</span></div>", unsafe_allow_html=True)
+        TT.sort(key=lambda x:-x["score"])
+        RC={"BUY":GREEN,"HOLD":GOLD,"SELL":RED}
+        nb=sum(1 for x in TT if x["rating"]=="BUY"); nh=sum(1 for x in TT if x["rating"]=="HOLD"); ns=sum(1 for x in TT if x["rating"]=="SELL")
+        mvw={r_.Ticker:r_.MV for r_ in df.itertuples()}
+        wsc=sum(x["score"]*mvw.get(x["t"],0) for x in TT)/max(sum(mvw.get(x["t"],0) for x in TT),1)
+        brat="BUY" if wsc>=25 else "SELL" if wsc<=-25 else "HOLD"
+        k=st.columns(5)
+        k[0].metric("Book score (MV-weighted)", f"{wsc:+.0f}", brat, delta_color="off")
+        k[1].metric("Buy", nb); k[2].metric("Hold", nh); k[3].metric("Sell", ns)
+        top=TT[0]; bot=TT[-1]
+        k[4].metric("Strongest / Weakest", f"{top['t']} / {bot['t']}", f"{top['score']:+.0f} / {bot['score']:+.0f}", delta_color="off")
+        def sbar(v):
+            mag=min(abs(v),100)/100*50; color=GREEN if v>=25 else RED if v<=-25 else GOLD; left=50 if v>=0 else 50-mag
+            return (f"<span style='display:inline-block;width:120px;height:12px;background:{BG};border:1px solid {GRID};border-radius:2px;position:relative;vertical-align:middle;margin-right:8px'>"
+                    f"<span style='position:absolute;left:25%;top:0;bottom:0;width:1px;background:{RED}55'></span>"
+                    f"<span style='position:absolute;left:50%;top:0;bottom:0;width:1px;background:{GRID}'></span>"
+                    f"<span style='position:absolute;left:75%;top:0;bottom:0;width:1px;background:{GREEN}55'></span>"
+                    f"<span style='position:absolute;left:{left}%;width:{mag}%;top:1px;bottom:1px;background:{color};border-radius:1px'></span></span>")
+        GRPS=["Trend","Momentum","Relative strength","Bands & stretch","Volume","Candles & setups"]
+        def gcell(x,g):
+            p_,m_=x["grp"].get(g,(0,0))
+            if not m_: return "<td>"+DASH+"</td>"
+            return f"<td class='{cls(p_) if p_ else ''}'>{p_:+.1f}<span style='color:{MUT}'>/{m_:g}</span></td>"
+        rh=[]
+        for x in TT:
+            bulls=sum(1 for p in x["pts"] if p[3]>0); bears=sum(1 for p in x["pts"] if p[3]<0)
+            rh.append(f"<tr><td class='tk'>{x['t']}</td>"
+                f"<td style='text-align:left'>{chip(x['rating'],RC[x['rating']])}</td>"
+                f"<td style='text-align:left'>{sbar(x['score'])}<span class='{cls(x['score'])}'>{x['score']:+.0f}</span></td>"
+                + "".join(gcell(x,g) for g in GRPS) +
+                f"<td><span class='pos'>{bulls}</span> / <span class='neg'>{bears}</span></td></tr>")
+        st.markdown(term_table(["Ticker","Rating","Score (-100 to +100)"]+GRPS+["Bull / Bear signals"],rh,"act"), unsafe_allow_html=True)
+        st.caption("Each signal scores +1 bullish, -1 bearish or 0 neutral (Weinstein stage counts double: Stage 2 +2, Stage 4 -2; capitulation volume +0.5). "
+                   "Points are summed and divided by the maximum possible, so the score runs -100 to +100. BUY at +25 or higher, SELL at -25 or lower, HOLD in between. "
+                   "Contrarian reads follow the study guide: RSI (Relative Strength Index) under 30, a sold-out low, price at the lower Bollinger Band or 2 sigma below its "
+                   "usual 200-day distance score bullish; their mirror images score bearish. Book score weights each holding by market value. "
+                   "A mechanical read of the tape, not investment advice; pair it with the fundamental thesis and kill criteria.")
+        bpick=st.selectbox("Score breakdown", [x["t"] for x in TT], index=0, key="score_pick")
+        bx=next(x for x in TT if x["t"]==bpick)
+        rh=[f"<tr><td style='text-align:left;color:{MUT}'>{g}</td><td style='text-align:left'>{nm}</td><td>{rd}</td>"
+            f"<td class='{cls(p_) if p_ else ''}'>{p_:+.1f}</td><td style='color:{MUT}'>&plusmn;{m_:g}</td></tr>" for g,nm,rd,p_,m_ in bx["pts"]]
+        rh.append(f"<tr><td></td><td style='text-align:left'><b>Total</b></td><td>{chip(bx['rating'],RC[bx['rating']])}</td>"
+                  f"<td class='{cls(bx['raw'])}'><b>{bx['raw']:+.1f}</b></td><td style='color:{MUT}'>&plusmn;{bx['max']:g} &rarr; {bx['score']:+.0f}</td></tr>")
+        st.markdown(term_table(["Group","Signal","Reading","Points","Max"],rh,"act"), unsafe_allow_html=True)
+
         # ---------- 3. Scorecards ----------
         st.markdown("<hr>", unsafe_allow_html=True)
         st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
-                    f"<b>TREND &amp; STRUCTURE</b> &nbsp;<span style='color:{MUT}'>sorted by composite score</span></div>", unsafe_allow_html=True)
-        TT.sort(key=lambda x:-x["score"])
+                    f"<b>TREND &amp; STRUCTURE</b> &nbsp;<span style='color:{MUT}'>sorted by composite rating</span></div>", unsafe_allow_html=True)
         STG={1:("1 BASE",MUT),2:("2 ADVANCE",GREEN),3:("3 TOP",GOLD),4:("4 DECLINE",RED)}
         def comp_bar(c):
             mag=min(abs(c),2)/2*50; color=GREEN if c>0 else RED if c<0 else MUT; left=50 if c>=0 else 50-mag
@@ -987,14 +1059,14 @@ with tabs[3]:
             sl,sc_=STG.get(x["stage"],(DASH,MUT))
             cr=(chip(x["cross"],GREEN if x["cross"]=="GOLDEN" else RED)+(f" <span style='color:{MUT}'>{x['cross_days']}d</span>" if x["cross_days"] is not None else "")) if x["cross"] else DASH
             rh.append(f"<tr><td class='tk'>{x['t']}</td>"
-                f"<td style='text-align:left'>{comp_bar(x['score'])}<span class='{cls(x['score'])}'>{x['score']:+.2f}</span></td>"
+                f"<td style='text-align:left'>{chip(x['rating'],RC[x['rating']])} <span class='{cls(x['score'])}'>{x['score']:+.0f}</span></td>"
                 f"<td style='text-align:left'>{chip(sl,sc_)}</td>"
                 f"<td>{pc(x['d20'])}</td><td>{pc(x['d50'])}</td><td>{pc(x['d200'])}</td>"
                 f"<td style='text-align:left'>{checks(x['chk'])}</td><td style='text-align:left'>{cr}</td>"
                 f"<td>{numf(x['stretch_z'],1) if x['stretch_z'] is not None else DASH}</td>"
                 f"<td>{pc(x['rs63'])}</td><td>{pc(x['off_hi'])}</td>"
                 f"<td>{money(x['sup'],2)} / {money(x['res'],2)}</td></tr>")
-        st.markdown(term_table(["Ticker","Composite","Stage","vs 20D","vs 50D","vs 200D","Dip Checklist","50/200 Cross","Stretch &sigma;","RS vs IWM 3M","Off 52W High","20D Support / Resist"],rh,"act"), unsafe_allow_html=True)
+        st.markdown(term_table(["Ticker","Rating","Stage","vs 20D","vs 50D","vs 200D","Dip Checklist","50/200 Cross","Stretch &sigma;","RS vs IWM 3M","Off 52W High","20D Support / Resist"],rh,"act"), unsafe_allow_html=True)
         st.caption("DMA = day moving average (20D/50D/200D = % above or below it). Stage = Stan Weinstein stage analysis on the 30-week (150-day) average: "
                    "1 base, 2 advancing, 3 topping, 4 declining. Dip Checklist = Ryan's oversold-bounce test: price above the 5-, 10- and 21-day, then 5 > 10 > 21. "
                    "50/200 Cross = golden (50-day above 200-day) or death cross, with days since it flipped. Stretch sigma = how unusual today's distance from the "
@@ -1065,10 +1137,8 @@ with tabs[3]:
         for i_,lab in enumerate(["Price","Volume","RSI 14","RS vs IWM"],start=1): fig.update_yaxes(title_text=lab,title_font=dict(size=10,color=MUT),row=i_,col=1)
         st.plotly_chart(fig, width='stretch')
         cur=next(x for x in TT if x["t"]==pick)
-        st.caption(f"{pick}: stage {cur['stage'] or DASH}, {cur['chk'] if cur['chk'] is not None else DASH}/4 on the dip checklist, RSI {numf(cur['rsi'],0)}, "
+        st.caption(f"{pick}: {cur['rating']} ({cur['score']:+.0f}), stage {cur['stage'] or DASH}, {cur['chk'] if cur['chk'] is not None else DASH}/4 on the dip checklist, RSI {numf(cur['rsi'],0)}, "
                    f"20-day support {money(cur['sup'],2)} / resistance {money(cur['res'],2)}. Levels are zones, not exact prices: write the level down before the test.")
-        st.caption("Composite (-2 to +2) = stage (+0.75 for Stage 2, -0.75 for Stage 4) + above/below 200-day + dip checklist + MACD histogram + relative strength vs IWM "
-                   "+ up/down volume + a sold-out bonus. A read of the tape, not a recommendation.")
 
 with tabs[4]:
     st.subheader("Volatility - realized vs GARCH(1,1) forecast")
