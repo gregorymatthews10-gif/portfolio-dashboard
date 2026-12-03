@@ -47,6 +47,10 @@ def load_holdings(): return json.load(open("holdings.json"))
 def load_trades():
     try: return json.load(open("trades.json"))
     except Exception: return []
+@st.cache_data(ttl=300)
+def load_cashflows():
+    try: return json.load(open("cashflows.json"))
+    except Exception: return {}
 @st.cache_data(ttl=600)
 def fetch_history(tickers):
     try:
@@ -591,6 +595,95 @@ with tabs[1]:
         st.dataframe(pd.DataFrame(lr), width='stretch', hide_index=True, height=300)
 
 with tabs[2]:
+    # ================= personal liquidity: cash, margin, cash flows =================
+    cf=load_cashflows(); ev=cf.get("events",[]) if cf else []
+    st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                f"<b>CASH &amp; LIQUIDITY</b> &nbsp;<span style='color:{MUT}'>account ...460 &middot; cash, margin &amp; cash flows</span></div>",
+                unsafe_allow_html=True)
+    debit=-cash if cash<0 else 0.0
+    equity=invested+cash
+    bp_est=max(invested+2*cash,0)            # Reg T: 2 x (equity - 50% of long MV)
+    lev=invested/equity if equity else None
+    def _cf_sum(typ, days=None):
+        tot=0.0; cut=(_today-datetime.timedelta(days=days)) if days else None
+        for e in ev:
+            if e.get("type")!=typ: continue
+            try: dt=datetime.datetime.strptime(e["date"],"%m/%d/%Y").date()
+            except Exception: continue
+            if cut and dt<cut: continue
+            tot+=e.get("amount") or 0
+        return tot
+    k=st.columns(6)
+    k[0].metric("Cash Balance" if cash>=0 else "Margin Debit", money(abs(cash),2),
+                (pctf(cash/nav,1,False)+" of NAV") if nav else None, delta_color="off")
+    k[1].metric("Available Cash", money(max(cash,0),2))
+    k[2].metric("Est. Buying Power", money(bp_est), "Reg T est.", delta_color="off")
+    k[3].metric("Gross Leverage", f"{lev:.2f}x" if lev else DASH)
+    k[4].metric("Deposits (since " + (ev[-1]["date"] if ev else DASH) + ")", money(_cf_sum("Deposit")))
+    k[5].metric("Margin Interest Paid", money(-_cf_sum("Interest"),2), (money(-_cf_sum("Interest",90),2)+" last 90d") if ev else None, delta_color="off")
+    if cash<0:
+        st.markdown(f"<div class='mono' style='color:{RED}'>&#9888; Account is on margin: {money(debit,2)} borrowed. "
+                    f"Selling {money(debit,0)} of stock or depositing it clears the debit.</div>", unsafe_allow_html=True)
+
+    if ev:
+        # rebuild daily cash balance by walking the ledger back from the ending balance
+        bal=float(cf.get("ending_cash",cash)); pts=[]
+        evs=sorted(ev,key=lambda e:datetime.datetime.strptime(e["date"],"%m/%d/%Y"),reverse=True)
+        cur_date=None
+        for e in evs:
+            dt=datetime.datetime.strptime(e["date"],"%m/%d/%Y")
+            if dt!=cur_date: pts.append((dt,bal)); cur_date=dt
+            bal-=e["amount"]
+        if evs: pts.append((datetime.datetime.strptime(evs[-1]["date"],"%m/%d/%Y")-datetime.timedelta(days=1),bal))
+        cs=pd.Series({d:v for d,v in pts}).sort_index()
+        cs=cs.reindex(pd.date_range(cs.index.min(),max(cs.index.max(),pd.Timestamp(_today)),freq="D")).ffill()
+        # today's balance uses holdings.json if it is newer than the ledger
+        cs.iloc[-1]=cash if str(d.get("as_of",""))>=str(cf.get("as_of","")) else cs.iloc[-1]
+        c1,c2=st.columns([3,2])
+        with c1:
+            st.subheader("Cash balance over time")
+            fig=go.Figure()
+            fig.add_trace(go.Scatter(x=cs.index,y=cs.clip(lower=0),fill="tozeroy",mode="lines",line=dict(color=GREEN,width=1.5),name="Cash"))
+            fig.add_trace(go.Scatter(x=cs.index,y=cs.clip(upper=0),fill="tozeroy",mode="lines",line=dict(color=RED,width=1.5),name="Margin debit"))
+            fig.update_layout(**PLOT,height=340,showlegend=False,yaxis=dict(tickprefix="$",gridcolor=GRID),xaxis=dict(gridcolor=GRID))
+            st.plotly_chart(fig, width='stretch')
+            on_margin=(cs<0).mean()
+            st.caption(f"Settled cash rebuilt from the Schwab ledger. Below zero = margin loan. "
+                       f"On margin {on_margin:.0%} of days since {cs.index.min():%m/%d/%Y}; "
+                       f"low {money(cs.min(),0)}, high {money(cs.max(),0)}.")
+        with c2:
+            st.subheader("Where cash came from / went")
+            cats=[("Deposits","Deposit"),("Dividends","Dividend"),("Stock sales",None),("Stock buys",None),("Margin interest","Interest"),("Fees","Fee")]
+            sells=sum(e["amount"] for e in ev if e["type"]=="Trade" and e["amount"]>0)
+            buys=sum(e["amount"] for e in ev if e["type"]=="Trade" and e["amount"]<0)
+            vals=[_cf_sum("Deposit"),_cf_sum("Dividend"),sells,buys,_cf_sum("Interest"),_cf_sum("Fee")]
+            fig=go.Figure(go.Waterfall(x=[c[0] for c in cats]+["Net change"],y=vals+[None],
+                measure=["relative"]*len(vals)+["total"],
+                increasing=dict(marker=dict(color=GREEN)),decreasing=dict(marker=dict(color=RED)),totals=dict(marker=dict(color=BLUE)),
+                text=[money(v,0) for v in vals]+[money(sum(vals),0)],textposition="outside",connector=dict(line=dict(color=GRID))))
+            fig.update_layout(**PLOT,height=340,yaxis=dict(tickprefix="$",gridcolor=GRID))
+            st.plotly_chart(fig, width='stretch')
+
+        st.subheader("Cash ledger (non-trade)")
+        TC={"Deposit":GREEN,"Dividend":BLUE,"Interest":RED,"Fee":GOLD,"Other":MUT}
+        rh=[]
+        for e in evs:
+            if e["type"]=="Trade": continue
+            col=TC.get(e["type"],MUT); a=e["amount"]
+            rh.append(f"<tr><td>{e['date']}</td><td class='tk'>{e.get('ticker') or DASH}</td>"
+                      f"<td style='text-align:left'><span class='pill' style='background:{col}22;color:{col}'>{e['type']}</span></td>"
+                      f"<td style='text-align:left;color:{MUT}'>{e.get('description','')[:48]}</td>"
+                      f"<td class='{cls(a)}'>{money(a,2)}</td></tr>")
+        st.markdown(term_table(["Date","Ticker","Type","Description","Amount"],rh,"act"), unsafe_allow_html=True)
+        st.caption(f"Source: {cf.get('source','Schwab export')} through {cf.get('as_of','')}. Buying power is an estimate "
+                   "(Reg T: long market value + 2x cash); Schwab's live figure can differ for non-marginable names and house rules.")
+    else:
+        st.info("No cash ledger loaded (cashflows.json).")
+
+    st.markdown("<hr>", unsafe_allow_html=True)
+    st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                f"<b>MARKET LIQUIDITY OF HOLDINGS</b> &nbsp;<span style='color:{MUT}'>how fast positions can be sold</span></div>",
+                unsafe_allow_html=True)
     ohlcv=fetch_ohlcv(tickers)
     L={t:liq_stats(t,ohlcv) for t in tickers} if ohlcv else {}
     PART=0.20
@@ -622,16 +715,12 @@ with tabs[2]:
             if hz>0: amt+=sum(min(x["mv"],PART*x["dadv"]*hz) for x in have)
             ladder.append(amt/nav if nav else 0)
 
-        st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
-                    f"<b>LIQUIDITY</b> &nbsp;<span style='color:{MUT}'>20-day volume &middot; {int(PART*100)}% participation &middot; Yahoo daily bars</span></div>",
-                    unsafe_allow_html=True)
-        k=st.columns(6)
-        k[0].metric("Cash", money(cash), pctf(cash/nav,1,False)+" of NAV" if nav else None, delta_color="off")
-        k[1].metric("Liquid in 1 Day", pctf(ladder[1],1,False))
-        k[2].metric("Slowest Exit", exit_time(maxd['days']), maxd["t"], delta_color="off")
-        k[3].metric("Wtd $ADV (geo)", bn(wdadv))
-        k[4].metric("Thin Names (<$5M ADV)", pctf(thin/nav,1,False) if nav else DASH)
-        k[5].metric("Est. Full Exit Cost", money(exit_cost), pctf(exit_cost/invested,2,False)+" of book" if invested else None, delta_color="off")
+        k=st.columns(5)
+        k[0].metric("Liquid in 1 Day", pctf(ladder[1],1,False))
+        k[1].metric("Slowest Exit", exit_time(maxd['days']), maxd["t"], delta_color="off")
+        k[2].metric("Wtd $ADV (geo)", bn(wdadv))
+        k[3].metric("Thin Names (<$5M ADV)", pctf(thin/nav,1,False) if nav else DASH)
+        k[4].metric("Est. Full Exit Cost", money(exit_cost), pctf(exit_cost/invested,2,False)+" of book" if invested else None, delta_color="off")
 
         st.subheader("Position liquidity")
         lrows.sort(key=lambda x:(x["dadv"] is None, x["dadv"] or 0))

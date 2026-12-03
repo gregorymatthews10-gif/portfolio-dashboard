@@ -1,0 +1,767 @@
+{
+  "as_of": "2026-12-03",
+  "ending_cash": 1546.64,
+  "source": "Schwab transactions export, account ...460",
+  "events": [
+    {
+      "date": "12/03/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "AMD",
+      "description": "ADVANCED MICRO DEVICES I",
+      "amount": 952.37
+    },
+    {
+      "date": "12/03/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "MSFT",
+      "description": "MICROSOFT CORP",
+      "amount": 936.58
+    },
+    {
+      "date": "12/01/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "MUSA",
+      "description": "MURPHY USA INC",
+      "amount": 0.72
+    },
+    {
+      "date": "11/27/2026",
+      "type": "Interest",
+      "action": "Margin Interest",
+      "ticker": "",
+      "description": "INTEREST 10/29THRU 11/26",
+      "amount": -0.79
+    },
+    {
+      "date": "11/19/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "ANT",
+      "description": "ANTHROPIC PBC CLASS A",
+      "amount": 4728.95
+    },
+    {
+      "date": "11/19/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "ANT",
+      "description": "ANTHROPIC PBC CLASS A",
+      "amount": -5071.95
+    },
+    {
+      "date": "10/27/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "LSAK",
+      "description": "LESAKA TECHNOLOGIES",
+      "amount": -407.61
+    },
+    {
+      "date": "10/27/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "JAKK",
+      "description": "JAKKS PAC INC",
+      "amount": 415.99
+    },
+    {
+      "date": "10/13/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "LSAK",
+      "description": "LESAKA TECHNOLOGIES",
+      "amount": -409.7
+    },
+    {
+      "date": "10/13/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "FRMI",
+      "description": "FERMI INC",
+      "amount": 420.74
+    },
+    {
+      "date": "10/01/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "NVDA",
+      "description": "NVIDIA CORP",
+      "amount": 1.75
+    },
+    {
+      "date": "09/28/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "JAKK",
+      "description": "JAKKS PAC INC",
+      "amount": 19.75
+    },
+    {
+      "date": "09/28/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "META",
+      "description": "META PLATFORMS INC CLASS A",
+      "amount": 0.83
+    },
+    {
+      "date": "09/18/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "LHX",
+      "description": "L3HARRIS TECHNOLOGIES IN",
+      "amount": 3.75
+    },
+    {
+      "date": "09/17/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "KSPI",
+      "description": "KASPI KZ JSC FSPONSORED ADR 1 ADR REPS 1 ORD SHS",
+      "amount": 45.66
+    },
+    {
+      "date": "09/17/2026",
+      "type": "Fee",
+      "action": "ADR Mgmt Fee",
+      "ticker": "KSPI",
+      "description": "KASPI KZ JSC FSPONSORED ADR 1 ADR REPS 1 ORD SHS",
+      "amount": -0.63
+    },
+    {
+      "date": "09/15/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "Q",
+      "description": "QNITY ELECTRONICS INC",
+      "amount": 0.64
+    },
+    {
+      "date": "09/14/2026",
+      "type": "Trade",
+      "action": "Reinvest Shares",
+      "ticker": "GOOGL",
+      "description": "ALPHABET INC CLASS A",
+      "amount": -0.67
+    },
+    {
+      "date": "09/14/2026",
+      "type": "Dividend",
+      "action": "Qual Div Reinvest",
+      "ticker": "GOOGL",
+      "description": "ALPHABET INC CLASS A",
+      "amount": 0.67
+    },
+    {
+      "date": "09/10/2026",
+      "type": "Fee",
+      "action": "ADR Mgmt Fee",
+      "ticker": "XNET",
+      "description": "XUNLEI LTD EQUITY ADR FSPONSORED ADR 1 ADR REPS 5 ORD SHS",
+      "amount": -5.18
+    },
+    {
+      "date": "09/10/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "MSFT",
+      "description": "MICROSOFT CORP",
+      "amount": 1.82
+    },
+    {
+      "date": "09/04/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "CEG",
+      "description": "CONSTELLATION ENERGY COR",
+      "amount": 2.13
+    },
+    {
+      "date": "09/03/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "MUSA",
+      "description": "MURPHY USA INC",
+      "amount": 0.65
+    },
+    {
+      "date": "08/28/2026",
+      "type": "Interest",
+      "action": "Margin Interest",
+      "ticker": "",
+      "description": "INTEREST 07/30THRU 08/27",
+      "amount": -1.15
+    },
+    {
+      "date": "08/19/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "ENTG",
+      "description": "ENTEGRIS INC",
+      "amount": 0.3
+    },
+    {
+      "date": "08/10/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "CEG",
+      "description": "CONSTELLATION ENERGY COR",
+      "amount": -272.9
+    },
+    {
+      "date": "08/10/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "LSAK",
+      "description": "LESAKA TECHNOLOGIES",
+      "amount": -404.6
+    },
+    {
+      "date": "08/10/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "KLAR",
+      "description": "KLARNA GROUP PLC F",
+      "amount": -253.18
+    },
+    {
+      "date": "08/10/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "GRPN",
+      "description": "GROUPON INC CLASS A",
+      "amount": -233.9
+    },
+    {
+      "date": "08/10/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "MRVL",
+      "description": "MARVELL TECHNOLOGY INC",
+      "amount": 1515.61
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "MRVL",
+      "description": "MARVELL TECHNOLOGY INC",
+      "amount": -443.88
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "LSAK",
+      "description": "LESAKA TECHNOLOGIES",
+      "amount": -970.68
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "XNET",
+      "description": "XUNLEI LTD EQUITY ADR FSPONSORED ADR 1 ADR REPS 5 ORD SHS",
+      "amount": 294.37
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "PURR",
+      "description": "HYPERLIQUID STRATEGIES I",
+      "amount": 676.47
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "MRVL",
+      "description": "MARVELL TECHNOLOGY INC",
+      "amount": -217.47
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "RKLB",
+      "description": "ROCKET LAB CORP CLASS A",
+      "amount": -221.2
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "BABA",
+      "description": "ALIBABA GROUP HLDG LTD FSPONSORED ADR 1 ADR REPS 8 ORD SHS",
+      "amount": 386.47
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "RKLB",
+      "description": "ROCKET LAB CORP CLASS A",
+      "amount": -443.61
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "EOSE",
+      "description": "EOS ENERGY ENTERPRISES ICLASS A",
+      "amount": 533.09
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "Q",
+      "description": "QNITY ELECTRONICS INC",
+      "amount": -280.34
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "CEG",
+      "description": "CONSTELLATION ENERGY COR",
+      "amount": -531.25
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "VST",
+      "description": "VISTRA CORP",
+      "amount": 434.09
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "Q",
+      "description": "QNITY ELECTRONICS INC",
+      "amount": -561.2
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "ENTG",
+      "description": "ENTEGRIS INC",
+      "amount": 429.56
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "CRDO",
+      "description": "CREDO TECHNOLOGY GROUP F",
+      "amount": 475.3
+    },
+    {
+      "date": "08/04/2026",
+      "type": "Deposit",
+      "action": "MoneyLink Transfer",
+      "ticker": "",
+      "description": "Tfr ROCKLAND TRUST COM, GREGORY ROBERT M",
+      "amount": 182.0
+    },
+    {
+      "date": "07/30/2026",
+      "type": "Interest",
+      "action": "Margin Interest",
+      "ticker": "",
+      "description": "INTEREST 06/29THRU 07/29",
+      "amount": -1.27
+    },
+    {
+      "date": "07/21/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "CRSR",
+      "description": "CORSAIR GAMING INC",
+      "amount": 885.7
+    },
+    {
+      "date": "07/21/2026",
+      "type": "Deposit",
+      "action": "MoneyLink Transfer",
+      "ticker": "",
+      "description": "Tfr ROCKLAND TRUST COM, GREGORY ROBERT M",
+      "amount": 595.0
+    },
+    {
+      "date": "07/20/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "COHR",
+      "description": "COHERENT CORP",
+      "amount": -286.84
+    },
+    {
+      "date": "07/20/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "MRVL",
+      "description": "MARVELL TECHNOLOGY INC",
+      "amount": -779.6
+    },
+    {
+      "date": "07/20/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "COHR",
+      "description": "COHERENT CORP",
+      "amount": -873.63
+    },
+    {
+      "date": "07/14/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "GRPN",
+      "description": "GROUPON INC CLASS A",
+      "amount": 101.44
+    },
+    {
+      "date": "07/13/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "ENTG",
+      "description": "ENTEGRIS INC",
+      "amount": -415.71
+    },
+    {
+      "date": "07/13/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "Q",
+      "description": "QNITY ELECTRONICS INC",
+      "amount": -283.66
+    },
+    {
+      "date": "07/08/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "CRWV",
+      "description": "COREWEAVE INC CLASS A",
+      "amount": 780.73
+    },
+    {
+      "date": "07/02/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "OSCR",
+      "description": "OSCAR HEALTH INC CLASS A",
+      "amount": 97.07
+    },
+    {
+      "date": "07/02/2026",
+      "type": "Deposit",
+      "action": "MoneyLink Transfer",
+      "ticker": "",
+      "description": "Tfr ROCKLAND TRUST COM, GREGORY ROBERT M",
+      "amount": 674.0
+    },
+    {
+      "date": "06/30/2026",
+      "type": "Dividend",
+      "action": "Special Qual Div",
+      "ticker": "STEP",
+      "description": "STEPSTONE GROUP INC CLASS A",
+      "amount": -11.0
+    },
+    {
+      "date": "06/30/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "STEP",
+      "description": "STEPSTONE GROUP INC CLASS A",
+      "amount": -5.6
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Interest",
+      "action": "Margin Interest",
+      "ticker": "",
+      "description": "INTEREST 05/28THRU 06/28",
+      "amount": -49.44
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "GRPN",
+      "description": "GROUPON INC CLASS A",
+      "amount": 117.82
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "SPXU",
+      "description": "PROSHARES ULTRAPRO SHORTS&P500",
+      "amount": 578.24
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "BABA",
+      "description": "ALIBABA GROUP HLDG LTD FSPONSORED ADR 1 ADR REPS 8 ORD SHS",
+      "amount": -287.91
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "FRMI",
+      "description": "FERMI INC",
+      "amount": -1054.89
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "SPXU",
+      "description": "PROSHARES ULTRAPRO SHORTS&P500",
+      "amount": -577.95
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "GOOGL",
+      "description": "ALPHABET INC CLASS A",
+      "amount": 342.48
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "NVDA",
+      "description": "NVIDIA CORP",
+      "amount": 193.65
+    },
+    {
+      "date": "06/29/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "JAKK",
+      "description": "JAKKS PAC INC",
+      "amount": 21.5
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "VST",
+      "description": "VISTRA CORP",
+      "amount": -498.15
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "CEG",
+      "description": "CONSTELLATION ENERGY COR",
+      "amount": -529.18
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "CRDO",
+      "description": "CREDO TECHNOLOGY GROUP F",
+      "amount": -513.28
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "AMZN",
+      "description": "AMAZON.COM INC",
+      "amount": 231.66
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "META",
+      "description": "META PLATFORMS INC CLASS A",
+      "amount": 554.01
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "JAKK",
+      "description": "JAKKS PAC INC",
+      "amount": 164.64
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "MUSA",
+      "description": "MURPHY USA INC",
+      "amount": 521.26
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "MSFT",
+      "description": "MICROSOFT CORP",
+      "amount": 368.52
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "AMZN",
+      "description": "AMAZON.COM INC",
+      "amount": 231.51
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "GOOGL",
+      "description": "ALPHABET INC CLASS A",
+      "amount": 343.55
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "STEP",
+      "description": "STEPSTONE GROUP INC CLASS A",
+      "amount": -821.4
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "LHX",
+      "description": "L3HARRIS TECHNOLOGIES IN",
+      "amount": 3.75
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "NVDA",
+      "description": "NVIDIA CORP",
+      "amount": 2.0
+    },
+    {
+      "date": "06/26/2026",
+      "type": "Deposit",
+      "action": "MoneyLink Transfer",
+      "ticker": "",
+      "description": "Tfr ROCKLAND TRUST COM, GREGORY ROBERT M",
+      "amount": 4668.0
+    },
+    {
+      "date": "06/25/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "META",
+      "description": "META PLATFORMS INC CLASS A",
+      "amount": 1.36
+    },
+    {
+      "date": "06/25/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "GRPN",
+      "description": "GROUPON INC CLASS A",
+      "amount": 124.32
+    },
+    {
+      "date": "06/18/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "KSPI",
+      "description": "KASPI KZ JSC FSPONSORED ADR 1 ADR REPS 1 ORD SHS",
+      "amount": 36.6
+    },
+    {
+      "date": "06/15/2026",
+      "type": "Trade",
+      "action": "Reinvest Shares",
+      "ticker": "GOOGL",
+      "description": "ALPHABET INC CLASS CLASS A",
+      "amount": -1.11
+    },
+    {
+      "date": "06/15/2026",
+      "type": "Dividend",
+      "action": "Qual Div Reinvest",
+      "ticker": "GOOGL",
+      "description": "ALPHABET INC CLASS CLASS A",
+      "amount": 1.11
+    },
+    {
+      "date": "06/11/2026",
+      "type": "Dividend",
+      "action": "Qualified Dividend",
+      "ticker": "MSFT",
+      "description": "MICROSOFT CORP",
+      "amount": 2.73
+    },
+    {
+      "date": "06/03/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "GRPN",
+      "description": "GROUPON INC CLASS A",
+      "amount": -200.0
+    },
+    {
+      "date": "06/03/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "KLAR",
+      "description": "KLARNA GROUP PLC F",
+      "amount": -400.0
+    },
+    {
+      "date": "06/03/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "NVDA",
+      "description": "NVIDIA CORP",
+      "amount": 646.37
+    },
+    {
+      "date": "06/03/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "OSCR",
+      "description": "OSCAR HEALTH INC CLASS A",
+      "amount": -500.0
+    },
+    {
+      "date": "06/03/2026",
+      "type": "Trade",
+      "action": "Buy",
+      "ticker": "KLAR",
+      "description": "KLARNA GROUP PLC F",
+      "amount": -400.0
+    },
+    {
+      "date": "06/03/2026",
+      "type": "Trade",
+      "action": "Sell",
+      "ticker": "META",
+      "description": "META PLATFORMS INC CLASS CLASS A",
+      "amount": 610.99
+    }
+  ]
+}
