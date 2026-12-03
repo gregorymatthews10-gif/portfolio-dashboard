@@ -256,6 +256,55 @@ cvar95=-pr[pr<=np.percentile(pr,5)].mean() if len(pr) else None
 win_rate=(pr>0).mean() if len(pr) else None
 
 
+# ---------------- liquidity (computed from Yahoo daily volume; no .info dependency) ----------------
+@st.cache_data(ttl=600)
+def fetch_ohlcv(tickers):
+    try:
+        import yfinance as yf
+        raw=yf.download(tickers, period="6mo", progress=False, auto_adjust=True, session=_yf_session())
+        out={}
+        for f in ["Close","High","Low","Volume"]:
+            x=raw[f]
+            if isinstance(x,pd.Series): x=x.to_frame(tickers[0])
+            out[f]=x.dropna(how="all")
+        return out
+    except Exception: return {}
+
+def liq_stats(t, ohlcv):
+    """ADV, dollar ADV, volume trend, Amihud impact and Corwin-Schultz spread estimate for one ticker."""
+    o=dict(adv20=None,dadv20=None,trend=None,amihud=None,spread=None)
+    try:
+        c=ohlcv["Close"][t].dropna(); v=ohlcv["Volume"][t].dropna()
+        hi=ohlcv["High"][t].dropna(); lo=ohlcv["Low"][t].dropna()
+    except Exception: return o
+    if len(v)<5: return o
+    dv=(c*v).dropna()
+    o["adv20"]=float(v.tail(20).mean()); o["dadv20"]=float(dv.tail(20).mean())
+    if len(v)>=60 and v.tail(60).mean(): o["trend"]=float(v.tail(20).mean()/v.tail(60).mean()-1)
+    r=c.pct_change().abs(); a=(r/dv).replace([np.inf,-np.inf],np.nan).dropna().tail(20)
+    if len(a): o["amihud"]=float(a.mean()*1e6)   # % price move per $1M traded
+    try:  # Corwin-Schultz (2012) high-low spread estimator, 20d avg, negatives floored at 0
+        b=(np.log(hi/lo)**2); b=b+b.shift(1)
+        g=np.log(pd.concat([hi,hi.shift(1)],axis=1).max(axis=1)/pd.concat([lo,lo.shift(1)],axis=1).min(axis=1))**2
+        k=3-2*np.sqrt(2); al=(np.sqrt(2*b)-np.sqrt(b))/k-np.sqrt(g/k)
+        s=(2*(np.exp(al)-1)/(1+np.exp(al))).clip(lower=0).dropna().tail(20)
+        if len(s): o["spread"]=float(s.mean())
+    except Exception: pass
+    return o
+
+def exit_time(d):
+    """Format days-to-exit; sub-day values shown as minutes of a 390-min session."""
+    if d is None: return DASH
+    if d<1: return f"{max(d*390,0.1):.1f} min" if d*390<10 else f"{d*390:.0f} min"
+    return f"{d:.1f} d"
+
+def liq_tier(dadv):
+    if dadv is None: return ("N/A",MUT)
+    if dadv>=500e6: return ("DEEP",GREEN)
+    if dadv>=50e6: return ("HIGH",BLUE)
+    if dadv>=5e6: return ("MEDIUM",GOLD)
+    return ("THIN",RED)
+
 # ---------------- vol / options helpers ----------------
 def _ncdf(x): return 0.5*(1+math.erf(x/math.sqrt(2)))
 
@@ -343,7 +392,7 @@ k[4].metric("Sharpe", numf(sharpe) if sharpe is not None else DASH)
 k[5].metric("Max Drawdown", pctf(mdd) if mdd is not None else DASH)
 st.markdown("<hr>", unsafe_allow_html=True)
 
-tabs=st.tabs(["Overview","Risk","Technicals","Volatility","Options","News","Income","Valuation","Profitability","Theses","Activity"])
+tabs=st.tabs(["Overview","Risk","Liquidity","Technicals","Volatility","Options","News","Income","Valuation","Profitability","Theses","Activity"])
 
 def term_table(headers, rows_html, extra_cls=""):
     h="".join(f"<th>{x}</th>" for x in headers)
@@ -536,12 +585,96 @@ with tabs[1]:
         st.subheader("Liquidity - days to exit (20% ADV)")
         lr=[]
         for _,r in df.iterrows():
-            adv=gi(info.get(r["Ticker"]),"averageVolume"); days=(abs(r["Shares"])/(0.2*adv)) if adv else None
+            adv=gi(info.get(r["Ticker"]),"averageVolume") or liq_stats(r["Ticker"],fetch_ohlcv(tickers)).get("adv20"); days=(abs(r["Shares"])/(0.2*adv)) if adv else None
             lr.append(dict(Ticker=r["Ticker"],**{"Avg Daily Vol":f"{adv:,.0f}" if adv else DASH,
                 "Days to Exit":numf(days,1) if days is not None else DASH,"Weight":pctf(r["Weight"],1,False)}))
         st.dataframe(pd.DataFrame(lr), width='stretch', hide_index=True, height=300)
 
 with tabs[2]:
+    ohlcv=fetch_ohlcv(tickers)
+    L={t:liq_stats(t,ohlcv) for t in tickers} if ohlcv else {}
+    PART=0.20
+    lrows=[]
+    for _,r in df.iterrows():
+        t=r["Ticker"]; s=L.get(t,{}); adv=s.get("adv20"); dadv=s.get("dadv20")
+        pos=abs(r["MV"])
+        lrows.append(dict(t=t,mv=pos,w=pos/nav if nav else 0,adv=adv,dadv=dadv,
+            pct_adv=(pos/dadv) if dadv else None,days=(pos/(PART*dadv)) if dadv else None,
+            days_stress=(pos/(PART*0.5*dadv)) if dadv else None,trend=s.get("trend"),
+            amihud=s.get("amihud"),spread=s.get("spread"),mcap=gi(info.get(t),"marketCap")))
+    have=[x for x in lrows if x["dadv"]]
+    if not have:
+        st.info("Liquidity needs live volume history from Yahoo (try reloading in a minute).")
+    else:
+        # exit cost = half-spread + Amihud impact for the full position
+        for x in lrows:
+            hs=(x["spread"] or 0)/2; imp=(x["amihud"] or 0)/100*(x["mv"]/1e6)
+            x["cost"]=(hs+imp) if (x["spread"] is not None or x["amihud"] is not None) else None
+        thin=sum(x["mv"] for x in lrows if x["dadv"] is not None and x["dadv"]<5e6)
+        wdadv=np.exp(sum(x["mv"]*np.log(x["dadv"]) for x in have)/sum(x["mv"] for x in have))
+        maxd=max(have,key=lambda x:x["days"])
+        exit_cost=sum(x["mv"]*x["cost"] for x in lrows if x["cost"] is not None)
+        # liquidation ladder: share of NAV convertible to cash by day N at 20% participation (cash = day 0)
+        horizons=[0,1,2,5,10]
+        ladder=[]
+        for hz in horizons:
+            amt=cash if cash>0 else 0
+            if hz>0: amt+=sum(min(x["mv"],PART*x["dadv"]*hz) for x in have)
+            ladder.append(amt/nav if nav else 0)
+
+        st.markdown(f"<div class='mono' style='margin-bottom:6px'><span style='color:{GREEN}'>&gt;</span> "
+                    f"<b>LIQUIDITY</b> &nbsp;<span style='color:{MUT}'>20-day volume &middot; {int(PART*100)}% participation &middot; Yahoo daily bars</span></div>",
+                    unsafe_allow_html=True)
+        k=st.columns(6)
+        k[0].metric("Cash", money(cash), pctf(cash/nav,1,False)+" of NAV" if nav else None, delta_color="off")
+        k[1].metric("Liquid in 1 Day", pctf(ladder[1],1,False))
+        k[2].metric("Slowest Exit", exit_time(maxd['days']), maxd["t"], delta_color="off")
+        k[3].metric("Wtd $ADV (geo)", bn(wdadv))
+        k[4].metric("Thin Names (<$5M ADV)", pctf(thin/nav,1,False) if nav else DASH)
+        k[5].metric("Est. Full Exit Cost", money(exit_cost), pctf(exit_cost/invested,2,False)+" of book" if invested else None, delta_color="off")
+
+        st.subheader("Position liquidity")
+        lrows.sort(key=lambda x:(x["dadv"] is None, x["dadv"] or 0))
+        rh=[]
+        for x in lrows:
+            tier,tc=liq_tier(x["dadv"])
+            x['pct_adv_s']=f"{x['pct_adv']*1e4:.2f} bp" if x['pct_adv'] is not None else DASH
+            rh.append(f"<tr><td class='tk'>{x['t']}</td>"
+                f"<td style='text-align:left'><span class='pill' style='background:{tc}22;color:{tc}'>{tier}</span></td>"
+                f"<td>{money(x['mv'])}</td><td>{pctf(x['w'],1,False)}</td>"
+                f"<td>{numf(x['adv'],0) if x['adv'] else DASH}</td>"
+                f"<td>{bn(x['dadv']) if x['dadv'] else DASH}</td>"
+                f"<td>{x['pct_adv_s']}</td>"
+                f"<td>{exit_time(x['days'])}</td>"
+                f"<td>{exit_time(x['days_stress'])}</td>"
+                f"<td class='{cls(x['trend'])}'>{pctf(x['trend'],0) if x['trend'] is not None else DASH}</td>"
+                f"<td>{pctf(x['spread'],2,False) if x['spread'] is not None else DASH}</td>"
+                f"<td>{numf(x['amihud'],4) if x['amihud'] is not None else DASH}</td>"
+                f"<td>{bn(x['mcap']) if x['mcap'] else DASH}</td></tr>")
+        st.markdown(term_table(["Ticker","Tier","Mkt Val","% NAV","ADV (sh)","$ADV","Pos % ADV","Exit @20%","Stress Exit",
+                                "Vol Trend","Est. Spread","Amihud","Mkt Cap"],rh), unsafe_allow_html=True)
+        st.caption("ADV = 20-day average volume. Pos % ADV in basis points of one day's dollar volume. Exit @20% = time to exit trading 20% of ADV (minutes of a 390-min session if under a day); "
+                   "Stress Exit assumes volume halves. Vol Trend = 20d vs 60d ADV. Est. Spread = Corwin-Schultz high-low estimator (20d avg). "
+                   "Amihud = avg % price move per $1M traded (20d). Tier by $ADV: DEEP >$500M, HIGH >$50M, MEDIUM >$5M, THIN <$5M.")
+
+        c1,c2=st.columns(2)
+        with c1:
+            st.subheader("Liquidation ladder")
+            lab=["Cash (T+0)"]+[f"Day {h}" for h in horizons[1:]]
+            fig=go.Figure(go.Bar(x=lab,y=[v*100 for v in ladder],marker_color=[MUT]+[BLUE]*(len(lab)-1),
+                                 text=[f"{v:.1%}" for v in ladder],textposition="outside"))
+            fig.update_layout(**PLOT,height=320,yaxis=dict(title="% of NAV",range=[0,110],gridcolor=GRID),xaxis=dict(gridcolor=GRID))
+            st.plotly_chart(fig, width='stretch')
+            st.caption(f"Cumulative share of NAV convertible to cash, trading {int(PART*100)}% of each name's ADV per day.")
+        with c2:
+            st.subheader("Dollar ADV by holding")
+            hv=sorted(have,key=lambda x:x["dadv"])
+            fig=go.Figure(go.Bar(y=[x["t"] for x in hv],x=[x["dadv"] for x in hv],orientation="h",
+                                 marker_color=[liq_tier(x["dadv"])[1] for x in hv]))
+            fig.update_layout(**PLOT,height=max(320,22*len(hv)),xaxis=dict(type="log",title="$ADV (log)",gridcolor=GRID),yaxis=dict(gridcolor=GRID))
+            st.plotly_chart(fig, width='stretch')
+
+with tabs[3]:
     st.subheader("Technical signals")
     vols=fetch_volume(tickers)
     def dot(v):
@@ -611,7 +744,7 @@ with tabs[2]:
     st.caption("Composite (-2 to +2) = RSI (oversold +/overbought -) + MACD cross + trend vs 50d SMA + Bollinger position, "
                "plus quarter-weight volume confirmation and 52w-range position. Educational, not a recommendation.")
 
-with tabs[3]:
+with tabs[4]:
     st.subheader("Volatility - realized vs GARCH(1,1) forecast")
     vrows=[]; exps=[]
     for t in tickers:
@@ -640,7 +773,7 @@ with tabs[3]:
     else:
         st.info("Volatility needs live price history (deploy to populate).")
 
-with tabs[4]:
+with tabs[5]:
     st.subheader("Best short-term calls (~2-week expiry, ~0.40 delta)")
     opts=fetch_options(tickers)
     if not opts:
@@ -661,7 +794,7 @@ with tabs[4]:
         st.markdown(term_table(["Ticker","Expiry","Strike","Mid","DTE","Delta","B/E","P(win)","Edge","Liq"],rhtml), unsafe_allow_html=True)
         st.caption("Edge = (GARCH vol - market IV)/IV. BS delta/P(win), r=0. Educational only, not a recommendation.")
 
-with tabs[5]:
+with tabs[6]:
     st.subheader("News - portfolio holdings")
     news=fetch_news(tickers)
     if not news:
@@ -681,7 +814,7 @@ with tabs[5]:
                        f"<div class='mono' style='color:{MUT};font-size:.72rem;margin-top:3px'>{pub} &nbsp; {ago}</div></div>")
         st.markdown("".join(out), unsafe_allow_html=True)
 
-with tabs[6]:
+with tabs[7]:
     st.subheader("Income & dividends")
     ic=st.columns(3)
     ic[0].metric("Total Annual Income", money(total_inc))
@@ -698,7 +831,7 @@ with tabs[6]:
             "Yld on Cost":pctf(rate/r["Avg_Cost"],2,False) if (rate and r["Avg_Cost"]) else DASH}))
     st.dataframe(pd.DataFrame(irows), width='stretch', hide_index=True, height=480)
 
-with tabs[7]:
+with tabs[8]:
     st.subheader("Valuation")
     v=pd.DataFrame({"Ticker":df["Ticker"],"Mkt Cap":[bn(gi(info.get(t),"marketCap")) for t in df["Ticker"]],
         "P/E":[numf(gi(info.get(t),"trailingPE"),1) for t in df["Ticker"]],
@@ -708,7 +841,7 @@ with tabs[7]:
         "EV/EBITDA":[numf(gi(info.get(t),"enterpriseToEbitda"),1) for t in df["Ticker"]]})
     st.dataframe(v, width='stretch', hide_index=True, height=560)
 
-with tabs[8]:
+with tabs[9]:
     st.subheader("Profitability")
     p=pd.DataFrame({"Ticker":df["Ticker"],
         "Gross Margin":[pctf(gi(info.get(t),"grossMargins"),1,False) for t in df["Ticker"]],
@@ -719,7 +852,7 @@ with tabs[8]:
         "Rev Growth":[pctf(gi(info.get(t),"revenueGrowth"),1) for t in df["Ticker"]]})
     st.dataframe(p, width='stretch', hide_index=True, height=560)
 
-with tabs[9]:
+with tabs[10]:
     st.subheader("Investment theses")
     seeded=df[df["Thesis"].astype(str).str.len()>0]
     if len(seeded)==0: st.write("No theses filled in yet.")
@@ -729,7 +862,7 @@ with tabs[9]:
             if r["Kill"]: st.write(f"**Kill criteria:** {r['Kill']}")
 
 
-with tabs[10]:
+with tabs[11]:
     trades=load_trades()
     if not trades:
         st.info("No trade history loaded.")
