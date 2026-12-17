@@ -1,6 +1,14 @@
 [
   {
     "date": "12/03/2026",
+    "ticker": "TENB",
+    "label": "Trim",
+    "shares": 4.0,
+    "price": 55.878,
+    "amount": 223.51
+  },
+  {
+    "date": "12/03/2026",
     "ticker": "CEG",
     "label": "Trim",
     "shares": 2.0,
